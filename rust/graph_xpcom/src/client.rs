@@ -53,32 +53,44 @@ const GRAPH_MAXIMUM_BATCH_SIZE: usize = 20;
 /// throttled/rate-limited. Set to 30s.
 const MIN_BACKOFF: Duration = Duration::from_secs(30);
 
-/// The maximum amont of time to wait before retrying a request that's being
-/// throttled/rate-limited. Set to 1h.
-const MAX_BACKOFF: Duration = Duration::from_secs(3600);
+/// The maximum amount of time to wait before retrying a rate-limited request
+/// (fallback only, when the server sends no `Retry-After`). Kept short: an
+/// interactive operation such as sending a message should surface an error
+/// rather than silently retry for many minutes.
+const MAX_BACKOFF: Duration = Duration::from_secs(300);
 
 /// The factor by which to multiply the amount of time to wait between retries
 /// for a request that's being throttled/rate-limited.
 const EXP_BACKOFF_FACTOR: u32 = 2;
 
-/// A [`ResponseProcessor`] that calculates the amount of time to wait if the
-/// request is being rate-limited (as indicated by a 429 status code).
+/// How many times a rate-limited (429) request is retried before the 429 is
+/// surfaced to the caller as an error instead of retrying again.
+const MAX_RATE_LIMIT_RETRIES: u32 = 5;
+
+/// Upper bound applied to a server-provided `Retry-After` value, so a bogus or
+/// hostile header can't park a request for a very long time.
+const MAX_RETRY_AFTER: Duration = Duration::from_secs(300);
+
+/// A [`ResponseProcessor`] that decides how long to wait before retrying a
+/// request that is being rate-limited (HTTP 429).
 ///
-/// Graph servers don't seem to include any information regarding the amount of
-/// time to wait in 429 responses, so we make the [`OperationSender`] perform
-/// [exponential backoff] instead. This backoff starts at [`MIN_BACKOFF`], and
-/// is capped at [`MAX_BACKOFF`], increasing each time using the multiplication
-/// factor defined in [`EXP_BACKOFF_FACTOR`].
+/// When Graph includes a `Retry-After` header we honour it (clamped to
+/// [`MAX_RETRY_AFTER`]); otherwise we fall back to [exponential backoff]
+/// starting at [`MIN_BACKOFF`], capped at [`MAX_BACKOFF`], multiplied by
+/// [`EXP_BACKOFF_FACTOR`] each time. After [`MAX_RATE_LIMIT_RETRIES`] attempts
+/// the 429 is surfaced to the caller as an error instead of retrying forever.
 ///
 /// [exponential backoff]: https://en.wikipedia.org/wiki/Exponential_backoff
 struct GraphResponseProcessor {
     next_backoff: Duration,
+    rate_limit_retries: u32,
 }
 
 impl GraphResponseProcessor {
     pub(crate) fn new() -> GraphResponseProcessor {
         GraphResponseProcessor {
             next_backoff: MIN_BACKOFF,
+            rate_limit_retries: 0,
         }
     }
 
@@ -114,21 +126,49 @@ impl ResponseProcessor for GraphResponseProcessor {
     ) -> Result<ControlFlow<Self::ReturnValue, Duration>, Self::Error> {
         let code = resp.status()?;
 
-        // If we're getting rate-limited, calculate the next backoff delay and
-        // instruct the `OperationSender` to wait for that amount of time.
-        // Otherwise, check if the response code indicates an error and return
-        // the response if not.
-        let ret = if let StatusCode(429) = code {
-            log::debug!("Rate-limit hit: {name}");
-            let backoff_delay = self.backoff_delay();
-            ControlFlow::Continue(backoff_delay)
+        // If we're getting rate-limited, wait and retry: honour the server's
+        // `Retry-After` hint when it sends one, otherwise use exponential
+        // backoff. After `MAX_RATE_LIMIT_RETRIES` we stop and let the 429
+        // surface as an error, so an interactive operation doesn't hang
+        // indefinitely.
+        if let StatusCode(429) = code {
+            self.rate_limit_retries += 1;
+            if self.rate_limit_retries <= MAX_RATE_LIMIT_RETRIES {
+                let delay = retry_after_delay(&resp).unwrap_or_else(|| self.backoff_delay());
+                log::warn!(
+                    "Rate-limit hit ({}/{MAX_RATE_LIMIT_RETRIES}); waiting {}s before retry: {name}",
+                    self.rate_limit_retries,
+                    delay.as_secs(),
+                );
+                return Ok(ControlFlow::Continue(delay));
+            }
+            log::error!(
+                "Still rate-limited after {MAX_RATE_LIMIT_RETRIES} retries, giving up: {name}"
+            );
         } else {
             log::debug!("Request is not being rate-limited: {name}");
-            resp.error_from_status().map(ControlFlow::Break)?
-        };
+        }
 
-        Ok(ret)
+        // Not rate-limited (or out of retries): pass a success response
+        // through, turn any error status into an error.
+        resp.error_from_status()
+            .map(ControlFlow::Break)
+            .map_err(Into::into)
     }
+}
+
+/// Parse a `Retry-After` response header into a wait [`Duration`].
+///
+/// Microsoft Graph sends `Retry-After` as an integer number of seconds. A
+/// missing header, an HTTP-date form, or an unparseable value all yield `None`
+/// (the caller then falls back to exponential backoff). The result is clamped
+/// to `[1s, MAX_RETRY_AFTER]`.
+fn retry_after_delay(resp: &Response) -> Option<Duration> {
+    let values = resp.header("Retry-After").ok()?;
+    let seconds: u64 = values.first()?.trim().parse().ok()?;
+    Some(Duration::from_secs(
+        seconds.clamp(1, MAX_RETRY_AFTER.as_secs()),
+    ))
 }
 
 /// The result from a Graph operation, containing either the HTTP response or an
@@ -255,14 +295,14 @@ impl<ServerT: ServerType> XpComGraphClient<ServerT> {
         let op_sender = OperationSender::new(base_url.clone(), server)?;
         let op_sender = Arc::new(op_sender);
 
-        // Start the queue with a few runners. We're picking 5 here as an
-        // arbitrary number, without a strong reason for it (beyond being higher
-        // than 1). In the future, we could maybe move
+        // Start the queue with a few runners. Microsoft 365 throttles a mailbox
+        // hard past ~4 concurrent requests (HTTP 429), and this number is
+        // per-account, so keep it at 4. In the future we could move
         // `maximumConnectionsNumber` from `nsIImapIncomingServer` to
         // `nsIMsgIncomingServer` and use its value here.
         let queue =
             OperationQueue::new(|fut| moz_task::spawn_local("graph_operation_queue", fut).detach());
-        queue.start(5).map_err(ProtocolError::from)?;
+        queue.start(4).map_err(ProtocolError::from)?;
 
         Ok(XpComGraphClient { queue, op_sender })
     }
@@ -279,31 +319,35 @@ impl<ServerT: ServerType> XpComGraphClient<ServerT> {
         self.queue.idle()
     }
 
-    /// Return the [`Url`] that serves as the Graph API base, including the required API version.
+    /// Return the [`Url`] that serves as the Graph API base for this account,
+    /// i.e. the mailbox root every generated path is appended to.
     ///
-    /// Note that the final value for this URL must be computed at the time of access since
-    /// internally, the operation sender has an observer that can change the base URL based on the
-    /// Exchange URL configuration, and the exchange URL configuration does not contain the API
-    /// version component.
+    /// This is the value of the account's `graph_base_url` property if set,
+    /// otherwise its generic endpoint (`ews_url`). It is either the signed-in
+    /// user's mailbox (`.../v1.0/me`) or, for a Microsoft 365 shared mailbox,
+    /// `.../v1.0/users/{smtp-address}`. See [`normalize_graph_base_url`] for the
+    /// backwards-compatibility handling of bare endpoints such as
+    /// `https://graph.microsoft.com/`.
+    ///
+    /// Note that the final value for this URL must be computed at the time of
+    /// access since internally, the operation sender has observers that can
+    /// change the configured URLs at runtime.
     pub(crate) fn base_api_url(&self) -> Result<Url, XpComGraphError> {
-        let mut api_url = self.op_sender.base_url();
+        let configured = self
+            .op_sender
+            .graph_base_url()
+            .unwrap_or_else(|| self.op_sender.base_url());
 
-        // The ms_graph_tb crate is built from the Graph 1.0 API specification.
-        // Incoming configuration is assumed to exclude the API version, so it
-        // needs to be added to the base endpoint for all API calls here.
-        {
-            let mut api_path = api_url
-                .path_segments_mut()
-                .or(Err(nserror::NS_ERROR_MALFORMED_URI))?;
-            api_path.push("v1.0");
-        }
-
-        Ok(api_url)
+        Ok(normalize_graph_base_url(configured))
     }
 
-    /// Return the [`Url`] that serves as the Graph API Batch request base.
+    /// Return the [`Url`] that serves as the Graph API `$batch` endpoint.
+    ///
+    /// Unlike per-item requests, `$batch` is not scoped to a mailbox: it always
+    /// lives directly under the API version (`.../v1.0/$batch`), and the
+    /// per-item URLs inside the batch body carry the mailbox path instead.
     pub(crate) fn base_batch_api_url(&self) -> Result<Url, XpComGraphError> {
-        let mut batch_api_url = self.base_api_url()?;
+        let mut batch_api_url = api_version_root(self.base_api_url()?);
 
         {
             let mut batch_api_path = batch_api_url
@@ -424,6 +468,126 @@ impl<ServerT: ServerType> XpComGraphClient<ServerT> {
         log::info!("Queued operation {operation_id} completed: type = {operation_name}",);
 
         result.map_err(ProtocolError::from)?
+    }
+}
+
+/// Normalise a configured Graph base URL into the mailbox root that the
+/// generated `ms_graph_tb` path code appends to.
+///
+/// The generated code is built from the Graph 1.0 OpenAPI spec with the `/me`
+/// prefix stripped, so it expects to be handed a URL that already points at a
+/// concrete mailbox, e.g. `https://graph.microsoft.com/v1.0/me` or
+/// `https://graph.microsoft.com/v1.0/users/shared@example.com`.
+///
+/// For backwards compatibility, a *bare* endpoint whose path is empty or `/`
+/// (this is what existing Graph accounts store in `ews_url`, namely
+/// `https://graph.microsoft.com/`, and what the test fake server uses) is
+/// rewritten to target the signed-in user's mailbox at the expected API
+/// version, i.e. `<origin>/v1.0/me`.
+///
+/// Any other value is used verbatim (minus a trailing slash), so an operator
+/// can point an account at an arbitrary mailbox or even a different API
+/// version.
+fn normalize_graph_base_url(mut url: Url) -> Url {
+    if matches!(url.path(), "" | "/") {
+        url.set_path("/v1.0/me");
+    } else {
+        let trimmed = url.path().trim_end_matches('/').to_owned();
+        url.set_path(&trimmed);
+    }
+
+    url
+}
+
+/// Given a normalised Graph base URL (see [`normalize_graph_base_url`]), return
+/// the URL of the API-version root, i.e. everything up to and including the
+/// `v1.0` segment, dropping the mailbox (`me` / `users/{id}`) part.
+///
+/// This is where the non-mailbox-scoped `$batch` endpoint lives.
+fn api_version_root(mut url: Url) -> Url {
+    let mut kept: Vec<String> = url
+        .path_segments()
+        .into_iter()
+        .flatten()
+        .take_while(|segment| *segment != "me" && *segment != "users")
+        .map(String::from)
+        .collect();
+
+    // Defend against unusual configurations that omit the API version: the
+    // generated code and `$batch` handling both assume `v1.0`.
+    if !kept.iter().any(|segment| segment == "v1.0") {
+        kept.push(String::from("v1.0"));
+    }
+
+    url.set_path(&format!("/{}", kept.join("/")));
+
+    url
+}
+
+#[cfg(test)]
+mod base_url_tests {
+    use super::{api_version_root, normalize_graph_base_url};
+    use url::Url;
+
+    fn norm(input: &str) -> String {
+        normalize_graph_base_url(Url::parse(input).unwrap()).to_string()
+    }
+
+    fn batch_root(input: &str) -> String {
+        let normalized = normalize_graph_base_url(Url::parse(input).unwrap());
+        let mut root = api_version_root(normalized);
+        root.path_segments_mut().unwrap().push("$batch");
+        root.to_string()
+    }
+
+    #[test]
+    fn bare_graph_endpoint_is_upgraded_to_me() {
+        // Existing accounts store this in `ews_url`.
+        assert_eq!(
+            norm("https://graph.microsoft.com/"),
+            "https://graph.microsoft.com/v1.0/me"
+        );
+        assert_eq!(
+            norm("https://graph.microsoft.com"),
+            "https://graph.microsoft.com/v1.0/me"
+        );
+        // The fake server used in the xpcshell tests.
+        assert_eq!(
+            norm("http://127.0.0.1:1234/"),
+            "http://127.0.0.1:1234/v1.0/me"
+        );
+    }
+
+    #[test]
+    fn explicit_me_endpoint_is_preserved() {
+        assert_eq!(
+            norm("https://graph.microsoft.com/v1.0/me/"),
+            "https://graph.microsoft.com/v1.0/me"
+        );
+    }
+
+    #[test]
+    fn shared_mailbox_endpoint_is_preserved() {
+        assert_eq!(
+            norm("https://graph.microsoft.com/v1.0/users/shared@example.com/"),
+            "https://graph.microsoft.com/v1.0/users/shared@example.com"
+        );
+    }
+
+    #[test]
+    fn batch_endpoint_is_never_mailbox_scoped() {
+        assert_eq!(
+            batch_root("https://graph.microsoft.com/"),
+            "https://graph.microsoft.com/v1.0/$batch"
+        );
+        assert_eq!(
+            batch_root("https://graph.microsoft.com/v1.0/me"),
+            "https://graph.microsoft.com/v1.0/$batch"
+        );
+        assert_eq!(
+            batch_root("https://graph.microsoft.com/v1.0/users/shared@example.com/"),
+            "https://graph.microsoft.com/v1.0/$batch"
+        );
     }
 }
 

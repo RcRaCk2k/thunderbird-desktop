@@ -111,6 +111,25 @@ export class GraphServer extends MockServer {
   maxSyncItems = Infinity;
 
   /**
+   * The mailbox path segment addressed by the most recent request: `/me` for
+   * the signed-in user, or `/users/{smtp-address}` for a Microsoft 365 shared
+   * mailbox. Used to route requests through the `/me` handlers and to build
+   * pagination/delta links that stay on the same mailbox.
+   *
+   * @type {string}
+   */
+  #addressedMailboxSegment = "/me";
+
+  /**
+   * The SMTP address of the mailbox addressed by the most recent request, or
+   * the string `"me"` for the signed-in user's own mailbox. Tests can assert
+   * on this to check which mailbox a request targeted.
+   *
+   * @type {string}
+   */
+  lastAddressedMailbox = null;
+
+  /**
    * The mock HTTP server to use to handle Graph requests.
    *
    * @type {HttpServer}
@@ -384,6 +403,20 @@ export class GraphServer extends MockServer {
     resourceQuery,
     requestBody
   ) {
+    // A request may target a specific mailbox via `/users/{smtp-address}/...`
+    // (Microsoft 365 shared mailboxes); route those through the `/me` handlers
+    // but remember which mailbox was addressed so pagination/delta links can be
+    // built for the same mailbox and tests can assert on it.
+    const usersMatch = /^\/users\/([^/]+)(\/.*)?$/.exec(resourcePath);
+    if (usersMatch) {
+      this.#addressedMailboxSegment = `/users/${usersMatch[1]}`;
+      this.lastAddressedMailbox = decodeURIComponent(usersMatch[1]);
+      resourcePath = usersMatch[2] ? `/me${usersMatch[2]}` : "/me";
+    } else {
+      this.#addressedMailboxSegment = "/me";
+      this.lastAddressedMailbox = "me";
+    }
+
     // Try to find a handler that matches the method and path for the request.
     let responseJsonObject = {};
     let pathMatch;
@@ -679,7 +712,7 @@ export class GraphServer extends MockServer {
   #mailFoldersDelta(queryString) {
     const params = new URLSearchParams(queryString);
     const context = `${this.#endpoint}/$metadata#users('me')/mailFolders`;
-    const nextDelta = `${this.#endpoint}/me/mailFolders/delta()?$deltatoken=${this.deletedFolders.length}`;
+    const nextDelta = `${this.#endpoint}${this.#addressedMailboxSegment}/mailFolders/delta()?$deltatoken=${this.deletedFolders.length}`;
     const deletedOffset = Number.parseInt(params.get("$deltatoken") ?? "0", 10);
     const liveFolders = this.folders
       .filter(folder => folder.distinguishedId != "msgfolderroot")
@@ -716,7 +749,7 @@ export class GraphServer extends MockServer {
       return {
         "@odata.context": context,
         value: page,
-        "@odata.nextLink": `${this.#endpoint}/me/mailFolders/delta()?${nextParams}`,
+        "@odata.nextLink": `${this.#endpoint}${this.#addressedMailboxSegment}/mailFolders/delta()?${nextParams}`,
       };
     }
 
@@ -1025,7 +1058,7 @@ export class GraphServer extends MockServer {
       nextParams.delete("deltatoken");
       nextParams.set("$skiptoken", `${newToken}`);
       result["@odata.nextLink"] =
-        `${this.#endpoint}/me/mailFolders('${folderName}')/messages/delta?${nextParams}`;
+        `${this.#endpoint}${this.#addressedMailboxSegment}/mailFolders('${folderName}')/messages/delta?${nextParams}`;
     } else {
       // We are up to date. Send a deltaLink.
       const newToken = this.itemChanges.length;
@@ -1036,7 +1069,7 @@ export class GraphServer extends MockServer {
       nextParams.delete("deltatoken");
       nextParams.set("$deltatoken", `${newToken}`);
       result["@odata.deltaLink"] =
-        `${this.#endpoint}/me/mailFolders('${folderName}')/messages/delta?${nextParams}`;
+        `${this.#endpoint}${this.#addressedMailboxSegment}/mailFolders('${folderName}')/messages/delta?${nextParams}`;
     }
 
     return result;

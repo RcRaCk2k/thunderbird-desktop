@@ -374,14 +374,7 @@ export class ConfigVerifier {
       this._triedBothUsernames = false;
       this.successCallback = resolve;
       this.errorCallback = reject;
-      if (
-        MailServices.accounts.findServer(
-          config.incoming.username,
-          config.incoming.hostname,
-          config.incoming.type,
-          config.incoming.port
-        )
-      ) {
+      if (lazy.CreateInBackend.checkIncomingServerAlreadyExists(config)) {
         reject(new Error("Incoming server exists"));
         return;
       }
@@ -438,6 +431,12 @@ export class ConfigVerifier {
         }
         if (config.incoming.exchangeURL) {
           this.server.setStringValue("ews_url", config.incoming.exchangeURL);
+        }
+        if (config.incoming.oauthUsername) {
+          this.server.setStringValue(
+            "oauth2.username",
+            config.incoming.oauthUsername
+          );
         }
         if (config.incoming.easURL) {
           this.server.setStringValue("eas_url", config.incoming.easURL);

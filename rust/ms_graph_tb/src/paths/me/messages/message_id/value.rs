@@ -18,7 +18,7 @@ fn format_path(template_expressions: &TemplateExpressions) -> String {
         message_id,
     } = template_expressions;
     let endpoint = endpoint.trim_end_matches('/');
-    format!("{endpoint}/me/messages/{message_id}/$value")
+    format!("{endpoint}/messages/{message_id}/$value")
 }
 #[doc = "Get open extension\n\nGet an open extension (openTypeExtension object) identified by name or fully qualified name. The table in the Permissions section lists the resources that support open extensions. The following table lists the three scenarios where you can get an open extension from a supported resource instance.\n\nMore information available via [Microsoft documentation](https://learn.microsoft.com/graph/api/opentypeextension-get?view=graph-rest-1.0)."]
 #[derive(Debug)]

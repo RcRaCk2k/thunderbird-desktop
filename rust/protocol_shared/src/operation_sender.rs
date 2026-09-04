@@ -23,7 +23,10 @@ use crate::{
     ServerType,
     authentication::REALM_SERVER_PROPERTY_NAME,
     error::ProtocolError,
-    observers::{HttpAuthObserver, OBSERVER_TOPIC_PASSWORDMGR, UrlPrefObserver},
+    observers::{
+        HttpAuthObserver, OBSERVER_TOPIC_PASSWORDMGR, OptionalUrlPrefObserver, UrlPrefObserver,
+        parse_optional_url,
+    },
     operation_sender::send_request::{OperationRequest, send_request},
 };
 
@@ -157,6 +160,14 @@ enum ObserverRegistrationKind {
 /// server.
 pub struct OperationSender<ServerT: RefCounted + 'static> {
     base_url: Arc<RefCell<Url>>,
+
+    // Optional per-account override for the Graph API base URL (the
+    // `graph_base_url` property). When set, this is the mailbox root that Graph
+    // requests target instead of the generic `base_url`, which lets an account
+    // that authenticates as one user read another mailbox it has been granted
+    // access to (a Microsoft 365 shared mailbox) with the same OAuth token.
+    graph_base_url: Arc<RefCell<Option<Url>>>,
+
     client: moz_http::Client,
     error_handling_line: Line,
 
@@ -197,6 +208,16 @@ impl<ServerT: ServerType + 'static> OperationSender<ServerT> {
         let url_observer = UrlPrefObserver::new_observer(base_url.clone())?;
         server.observe_property("ews_url", url_observer.clone())?;
 
+        // Track the optional `graph_base_url` override, seeding it with the
+        // current value and keeping it up to date if it changes at runtime.
+        let graph_base_url = Arc::new(RefCell::new(parse_optional_url(
+            &server
+                .get_string_property("graph_base_url")
+                .unwrap_or_default(),
+        )));
+        let graph_url_observer = OptionalUrlPrefObserver::new_observer(graph_base_url.clone())?;
+        server.observe_property("graph_base_url", graph_url_observer.clone())?;
+
         // If the server's authentication should be handled by Necko, populate
         // the authentication cache.
         server.maybe_set_necko_auth_cache()?;
@@ -231,6 +252,11 @@ impl<ServerT: ServerType + 'static> OperationSender<ServerT> {
                 target: "ews_url".to_string(),
             },
             RegisteredObserver {
+                obs: graph_url_observer,
+                kind: ObserverRegistrationKind::Pref,
+                target: "graph_base_url".to_string(),
+            },
+            RegisteredObserver {
                 obs: auth_observer.clone(),
                 kind: ObserverRegistrationKind::Pref,
                 target: "realm".to_string(),
@@ -249,6 +275,7 @@ impl<ServerT: ServerType + 'static> OperationSender<ServerT> {
 
         Ok(OperationSender {
             base_url,
+            graph_base_url,
             server: Mutex::new(Some(server)),
             client: moz_http::Client::new(),
             error_handling_line: Line::new(),
@@ -320,6 +347,19 @@ impl<ServerT: ServerType + 'static> OperationSender<ServerT> {
     /// requests.
     pub fn base_url(&self) -> Url {
         (*self.base_url).clone().into_inner()
+    }
+
+    /// Returns the per-account Graph base URL override (the `graph_base_url`
+    /// property), if one is configured and parseable.
+    ///
+    /// When present, this is the mailbox root Graph requests should target
+    /// instead of [`base_url`](Self::base_url). See `graph_xpcom`'s
+    /// `normalize_graph_base_url` for how the value is interpreted.
+    pub fn graph_base_url(&self) -> Option<Url> {
+        // Clone the `RefCell` and take its inner value rather than borrowing,
+        // for the same reason as `base_url` above (the observer replaces the
+        // value and would panic on an outstanding borrow).
+        (*self.graph_base_url).clone().into_inner()
     }
 
     /// Get a reference on the server, if it's available.

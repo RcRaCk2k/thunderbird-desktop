@@ -24,7 +24,7 @@ fn format_path(template_expressions: &TemplateExpressions) -> String {
         mail_folder_id,
     } = template_expressions;
     let endpoint = endpoint.trim_end_matches('/');
-    format!("{endpoint}/me/mailFolders/{mail_folder_id}/messages")
+    format!("{endpoint}/mailFolders/{mail_folder_id}/messages")
 }
 #[doc = "List messages\n\nGet all the messages in the specified user's mailbox, or those messages in a specified folder in the mailbox.\n\nMore information available via [Microsoft documentation](https://learn.microsoft.com/graph/api/mailfolder-list-messages?view=graph-rest-1.0)."]
 #[derive(Debug)]

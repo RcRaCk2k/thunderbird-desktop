@@ -7,6 +7,7 @@
 #include "mozilla/Preferences.h"
 #include "nsIPrefBranch.h"
 #include "nsIPrefService.h"
+#include "nsReadableUtils.h"
 
 NS_IMPL_ISUPPORTS(ExchangeOAuth2CustomDetails, IOAuth2CustomDetails);
 
@@ -208,12 +209,19 @@ NS_IMETHODIMP ExchangeOAuth2CustomDetails::GetRedirectionEndpoint(
 }
 
 NS_IMETHODIMP ExchangeOAuth2CustomDetails::GetClientSecret(nsACString& value) {
-  return NS_ERROR_NOT_IMPLEMENTED;
+  // Not configurable for Exchange: Thunderbird uses the public-client (no
+  // secret) OAuth flow. Return empty rather than throwing, since consumers
+  // (e.g. OAuth2Module) read this unconditionally.
+  value.Truncate();
+  return NS_OK;
 }
 
 NS_IMETHODIMP ExchangeOAuth2CustomDetails::GetIssuerIdentifier(
     nsACString& value) {
-  return NS_ERROR_NOT_IMPLEMENTED;
+  // Not configurable for Exchange custom details; the endpoint host doubles as
+  // the issuer (see GetIssuer). Return empty rather than throwing.
+  value.Truncate();
+  return NS_OK;
 }
 
 NS_IMETHODIMP ExchangeOAuth2CustomDetails::GetUsePKCE(bool* value) {
@@ -295,7 +303,24 @@ ExchangeOAuth2CustomDetails::GetConfiguredRedirectUri() const {
 
 std::optional<nsAutoCString>
 ExchangeOAuth2CustomDetails::GetConfiguredEndpointHost() const {
-  return GetStringPrefValueOrNone(kEndpointHost);
+  auto value = GetStringPrefValueOrNone(kEndpointHost);
+  if (value) {
+    // The field is labelled "Endpoint Host", but it is used both as the OAuth
+    // issuer (`oauth://<host>`) and to build the authorization/token endpoints
+    // (`https://<host>/<tenant>/oauth2/...`), so it must be a bare host. Be
+    // lenient about a pasted URL: strip any scheme and surrounding slashes.
+    nsAutoCString& host = *value;
+    if (StringBeginsWith(host, "https://"_ns)) {
+      host.Cut(0, 8);
+    } else if (StringBeginsWith(host, "http://"_ns)) {
+      host.Cut(0, 7);
+    }
+    host.Trim("/");
+    if (host.IsEmpty()) {
+      return std::nullopt;
+    }
+  }
+  return value;
 }
 
 std::optional<nsAutoCString>

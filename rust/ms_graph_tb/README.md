@@ -9,6 +9,22 @@ guarantees. The intent is to generate as much of it as practical from the
 [OpenAPI representation](https://github.com/microsoftgraph/msgraph-metadata/blob/master/openapi/v1.0/openapi.yaml)
 using the `ms_graph_tb_extract` program.
 
+## Base endpoint / mailbox root
+
+The OpenAPI spec roots every supported path at `/me` (the signed-in user's
+mailbox). During extraction that `/me` prefix is stripped, so the `endpoint`
+string passed to a generated request builder must already point at a concrete
+mailbox root, for example:
+
+- `https://graph.microsoft.com/v1.0/me` — the signed-in user, or
+- `https://graph.microsoft.com/v1.0/users/shared@example.com` — a Microsoft 365
+  shared mailbox the signed-in user has been granted access to (reached with the
+  same OAuth token).
+
+Delta/next links returned by the server are absolute and already carry the
+mailbox, so they are stored and replayed verbatim (`GetDelta::try_from`). Only
+the initial request of a sync is built from `endpoint`.
+
 Assuming you are working on Thunderbird, the easiest way to update the generated
 source code is to run `mach ms-graph-tb-extract`. This uses a pinned version of
 the OpenAPI representation, downloading it if necessary. If you want to update

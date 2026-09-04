@@ -526,7 +526,7 @@ mod tests {
     #[test]
     fn serialize_message_request_with_extended_properties() -> Result<(), Error> {
         let mut request = paths::me::mail_folders::mail_folder_id::messages::Get::new(
-            "https://graph.microsoft.com/v1.0".to_string(),
+            "https://graph.microsoft.com/v1.0/me".to_string(),
             "inbox".to_string(),
         );
         request.expand_typed_svlep([PID_TAG_MESSAGE_SIZE]);

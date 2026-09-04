@@ -43,6 +43,7 @@ class ExchangeIncomingServer : public nsMsgIncomingServer,
   // nsIMsgIncomingServer
   NS_IMETHOD GetPassword(nsAString& password) override;
   NS_IMETHOD GetPort(int32_t* aPort) override;
+  NS_IMETHOD GetServerURI(nsACString& aResult) override;
   NS_IMETHOD GetLocalStoreType(nsACString& aLocalStoreType) override;
   NS_IMETHOD GetLocalDatabaseType(nsACString& aLocalDatabaseType) override;
   NS_IMETHOD GetCanBeDefaultServer(bool* canBeDefaultServer) override;
@@ -58,6 +59,18 @@ class ExchangeIncomingServer : public nsMsgIncomingServer,
   NS_IMETHOD GetCanSearchMessages(bool* canSearchMessages) override;
 
  private:
+  /**
+   * The SMTP address of the mailbox this account targets when it is a
+   * Microsoft 365 shared mailbox, i.e. when the Graph service URL is of the
+   * form `.../v1.0/users/<address>/`. Left empty for a regular account (which
+   * targets `.../v1.0/me/`).
+   *
+   * This is used by `GetServerURI` so that a shared-mailbox account, which
+   * authenticates as a different user, still gets its own stable folder URIs
+   * instead of colliding with that user's own account.
+   */
+  nsresult GetGraphMailbox(nsACString& aMailbox);
+
   /**
    * Retrieve the folder associated with the given Exchange ID. If no such
    * folder could be found, `NS_ERROR_FAILURE` is returned.

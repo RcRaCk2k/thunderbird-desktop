@@ -18,7 +18,7 @@ fn format_path(template_expressions: &TemplateExpressions) -> String {
         message_id,
     } = template_expressions;
     let endpoint = endpoint.trim_end_matches('/');
-    format!("{endpoint}/me/messages/{message_id}/send")
+    format!("{endpoint}/messages/{message_id}/send")
 }
 #[doc = "Invoke action send\n\nSend an existing draft message. The draft message can be a new message draft, reply draft, reply-all draft, or a forward draft. This method saves the message in the Sent Items folder. Alternatively, send a new message in a single operation.\n\nMore information available via [Microsoft documentation](https://learn.microsoft.com/graph/api/message-send?view=graph-rest-1.0)."]
 #[derive(Debug)]

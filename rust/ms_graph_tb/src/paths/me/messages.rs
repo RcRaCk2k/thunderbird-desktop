@@ -20,7 +20,7 @@ struct TemplateExpressions {
 fn format_path(template_expressions: &TemplateExpressions) -> String {
     let TemplateExpressions { endpoint } = template_expressions;
     let endpoint = endpoint.trim_end_matches('/');
-    format!("{endpoint}/me/messages")
+    format!("{endpoint}/messages")
 }
 #[doc = "Get open extension\n\nGet an open extension (openTypeExtension object) identified by name or fully qualified name. The table in the Permissions section lists the resources that support open extensions. The following table lists the three scenarios where you can get an open extension from a supported resource instance.\n\nMore information available via [Microsoft documentation](https://learn.microsoft.com/graph/api/opentypeextension-get?view=graph-rest-1.0)."]
 #[derive(Debug)]

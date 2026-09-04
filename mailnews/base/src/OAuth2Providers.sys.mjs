@@ -51,6 +51,15 @@ const GRAPH_SCOPES = {
   graph:
     "https://graph.microsoft.com/User.Read https://graph.microsoft.com/MailboxFolder.ReadWrite https://graph.microsoft.com/Mail.ReadWrite https://graph.microsoft.com/Mail.Send",
 
+  // Delegated permissions that let the signed-in user access *other*
+  // mailboxes they've been granted access to - i.e. Microsoft 365 shared
+  // mailboxes reached via `.../v1.0/users/{smtp-address}` with the same
+  // token. These are included in the requested (wanted) scope set but not in
+  // the required set, so an existing token without them keeps working and
+  // consent is only widened when the user re-authenticates.
+  shared:
+    "https://graph.microsoft.com/Mail.ReadWrite.Shared https://graph.microsoft.com/Mail.Send.Shared",
+
   // The `offline_access` scope instructs the Microsoft backend to provide a
   // refresh token, which we can then store and avoid needing to trigger a new
   // interactive flow at each startup. See

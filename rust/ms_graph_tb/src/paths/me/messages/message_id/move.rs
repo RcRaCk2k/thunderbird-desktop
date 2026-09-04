@@ -21,7 +21,7 @@ fn format_path(template_expressions: &TemplateExpressions) -> String {
         message_id,
     } = template_expressions;
     let endpoint = endpoint.trim_end_matches('/');
-    format!("{endpoint}/me/messages/{message_id}/move")
+    format!("{endpoint}/messages/{message_id}/move")
 }
 use serde::{Deserialize, Serialize};
 use serde_with::skip_serializing_none;

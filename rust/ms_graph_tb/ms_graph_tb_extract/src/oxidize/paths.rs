@@ -418,7 +418,24 @@ struct TemplateExpressionsDef {
 impl TemplateExpressionsDef {
     #[must_use]
     fn new(raw_path: &str, template_expressions: &[String]) -> Self {
-        let mut path = format!("{{endpoint}}{raw_path}");
+        // Every Graph path in the OpenAPI spec is rooted at `/me` (the
+        // signed-in user's mailbox). Thunderbird treats the mailbox root as
+        // part of the caller-configured base endpoint instead, so it can point
+        // requests at `.../v1.0/me` *or* `.../v1.0/users/{shared-mailbox}`
+        // (Microsoft 365 shared mailboxes) using the same OAuth token. Strip
+        // the `/me` prefix here so the generated path is relative to that
+        // endpoint.
+        let rooted_path = match raw_path.strip_prefix("/me") {
+            // Only strip `/me` when it's a whole path segment (`/me` or
+            // `/me/...`), not a prefix of a longer segment like `/media`.
+            Some(rest) if rest.is_empty() || rest.starts_with('/') => rest,
+            _ => raw_path,
+        };
+        let mut path = if rooted_path.is_empty() {
+            String::from("{endpoint}")
+        } else {
+            format!("{{endpoint}}{rooted_path}")
+        };
         let mut idents = vec![format_ident!("endpoint")];
         for template in template_expressions {
             let pat = format!("{{{template}}}");
@@ -434,6 +451,18 @@ impl TemplateExpressionsDef {
 impl ToTokens for TemplateExpressionsDef {
     fn to_tokens(&self, tokens: &mut TokenStream) {
         let Self { path, idents } = self;
+        // When the path is nothing but the endpoint itself (the `/me` root
+        // path), there is nothing to interpolate, so just normalise the
+        // trailing slash and return it.
+        let body = if path == "{endpoint}" {
+            quote!(endpoint.trim_end_matches('/').to_string())
+        } else {
+            quote! {
+                // remove all trailing '/' so there's only one (from the path)
+                let endpoint = endpoint.trim_end_matches('/');
+                format!(#path)
+            }
+        };
         tokens.append_all(quote! {
             #[derive(Debug)]
             struct TemplateExpressions {
@@ -443,9 +472,7 @@ impl ToTokens for TemplateExpressionsDef {
                 let TemplateExpressions {
                     #( #idents, )*
                 } = template_expressions;
-                // remove all trailing '/' so there's only one (from the path)
-                let endpoint = endpoint.trim_end_matches('/');
-                format!(#path)
+                #body
             }
         });
     }

@@ -25,7 +25,7 @@ fn format_path(template_expressions: &TemplateExpressions) -> String {
         mail_folder_id,
     } = template_expressions;
     let endpoint = endpoint.trim_end_matches('/');
-    format!("{endpoint}/me/mailFolders/{mail_folder_id}")
+    format!("{endpoint}/mailFolders/{mail_folder_id}")
 }
 #[doc = "Get mailFolder\n\nRetrieve the properties and relationships of a message folder object. The following list shows the two existing scenarios where an app can get another user's mail folder:\n\nMore information available via [Microsoft documentation](https://learn.microsoft.com/graph/api/mailfolder-get?view=graph-rest-1.0)."]
 #[derive(Debug)]

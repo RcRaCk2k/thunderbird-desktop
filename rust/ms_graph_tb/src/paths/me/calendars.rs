@@ -20,7 +20,7 @@ struct TemplateExpressions {
 fn format_path(template_expressions: &TemplateExpressions) -> String {
     let TemplateExpressions { endpoint } = template_expressions;
     let endpoint = endpoint.trim_end_matches('/');
-    format!("{endpoint}/me/calendars")
+    format!("{endpoint}/calendars")
 }
 #[doc = "List calendars\n\nGet all the user's calendars (/calendars navigation property), get the calendars from the default calendar group or from a specific calendar group.\n\nMore information available via [Microsoft documentation](https://learn.microsoft.com/graph/api/user-list-calendars?view=graph-rest-1.0)."]
 #[derive(Debug)]

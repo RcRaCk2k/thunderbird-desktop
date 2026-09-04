@@ -19,8 +19,7 @@ struct TemplateExpressions {
 }
 fn format_path(template_expressions: &TemplateExpressions) -> String {
     let TemplateExpressions { endpoint } = template_expressions;
-    let endpoint = endpoint.trim_end_matches('/');
-    format!("{endpoint}/me")
+    endpoint.trim_end_matches('/').to_string()
 }
 #[doc = "Get a user\n\nRetrieve the properties and relationships of user object. This operation returns by default only a subset of the more commonly used properties for each user. These default properties are noted in the Properties section. To get properties that are not returned by default, do a GET operation for the user and specify the properties in a `$select` OData query option. Because the user resource supports extensions, you can also use the GET operation to get custom properties and extension data in a user instance. Customers through Microsoft Entra ID for customers can also use this API operation to retrieve their details.\n\nMore information available via [Microsoft documentation](https://learn.microsoft.com/graph/api/user-get?view=graph-rest-1.0)."]
 #[derive(Debug)]

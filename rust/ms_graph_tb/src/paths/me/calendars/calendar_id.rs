@@ -22,7 +22,7 @@ fn format_path(template_expressions: &TemplateExpressions) -> String {
         calendar_id,
     } = template_expressions;
     let endpoint = endpoint.trim_end_matches('/');
-    format!("{endpoint}/me/calendars/{calendar_id}")
+    format!("{endpoint}/calendars/{calendar_id}")
 }
 #[doc = "Get calendars from me\n\nThe user's calendars. Read-only. Nullable."]
 #[derive(Debug)]

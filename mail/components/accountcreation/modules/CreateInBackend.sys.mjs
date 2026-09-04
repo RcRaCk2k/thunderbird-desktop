@@ -117,6 +117,11 @@ async function createAccountInBackend(config) {
   if (config.incoming.exchangeURL) {
     inServer.setStringValue("ews_url", config.incoming.exchangeURL);
   }
+  if (config.incoming.oauthUsername) {
+    // Shared mailbox: sign in / reuse the OAuth token as this user rather than
+    // `username` (which is the mailbox address).
+    inServer.setStringValue("oauth2.username", config.incoming.oauthUsername);
+  }
   if (config.incoming.easURL) {
     inServer.setStringValue("eas_url", config.incoming.easURL);
   }
@@ -374,6 +379,13 @@ async function rememberPassword(server, password) {
  * in the config.
  * (We also check the email address as username.)
  *
+ * Exception: two Exchange/Graph servers may legitimately share
+ * (username, hostname, type, port) while targeting different mailboxes - a
+ * Microsoft 365 shared mailbox is reached at `.../v1.0/users/<smtp-address>/`
+ * using the signed-in user's own credentials. A `findServer()` match whose
+ * service URL points at a different mailbox than the new config is therefore
+ * not treated as a duplicate.
+ *
  * @param {AccountConfig} config - AccountConfig filled in (no placeholders)
  * @returns {?nsIMsgIncomingServer} If it already exists, the server object is
  *   returned. If it's a new server, |null| is returned.
@@ -398,7 +410,40 @@ function checkIncomingServerAlreadyExists(config) {
       incoming.port
     );
   }
+
+  // If the matched server is an Exchange/Graph server that points at a
+  // different mailbox than the one being set up, it's a distinct account
+  // (e.g. a shared mailbox on the same login), not a duplicate.
+  if (existing && incoming.exchangeURL) {
+    const existingURL = normalizeExchangeURL(
+      existing.getStringValue("ews_url")
+    );
+    const newURL = normalizeExchangeURL(incoming.exchangeURL);
+    if (existingURL && newURL && existingURL != newURL) {
+      return null;
+    }
+  }
+
   return existing;
+}
+
+/**
+ * Normalise an Exchange/Graph service URL for equality comparison: lower-cased
+ * scheme and host, trailing slashes stripped from the path.
+ *
+ * @param {string} url
+ * @returns {string} The normalised URL, or "" if `url` is empty or unparseable.
+ */
+function normalizeExchangeURL(url) {
+  const parsed = url ? URL.parse(url) : null;
+  if (!parsed) {
+    return "";
+  }
+  return (
+    `${parsed.protocol}//${parsed.host}` +
+    parsed.pathname.replace(/\/+$/, "") +
+    parsed.search
+  );
 }
 
 /**

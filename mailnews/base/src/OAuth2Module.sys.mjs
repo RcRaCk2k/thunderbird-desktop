@@ -47,9 +47,15 @@ OAuth2Module.prototype = {
   initFromMail(server, customDetails) {
     customDetails ??= OAuth2CustomDetails.fromIncomingServer(server);
 
+    // A shared-mailbox account represents one address (`username`) but signs
+    // in as another user that has delegated access; `oauth2.username` names
+    // that user, so the token is looked up / shared under their identity.
+    const oauthUsername =
+      server.getStringValue("oauth2.username") || server.username;
+
     return this.initFromHostname(
       server.hostname,
-      server.username,
+      oauthUsername,
       server.type,
       customDetails
     );

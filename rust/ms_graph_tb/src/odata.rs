@@ -427,7 +427,7 @@ mod tests {
 
     #[test]
     fn serialize_get_me() -> Result<(), Error> {
-        let mut get_me = paths::me::Get::new("https://graph.microsoft.com/v1.0".to_string());
+        let mut get_me = paths::me::Get::new("https://graph.microsoft.com/v1.0/me".to_string());
         get_me.select(vec![user::UserSelection::AboutMe]);
         let req = get_me.build_request()?;
         let uri = req.uri();
@@ -441,9 +441,28 @@ mod tests {
     }
 
     #[test]
+    fn serialize_shared_mailbox_endpoint() -> Result<(), Error> {
+        // A Microsoft 365 shared mailbox is addressed by pointing the base
+        // endpoint at `/users/{smtp-address}` instead of `/me`. The generated
+        // path code must append its path relative to that endpoint verbatim.
+        let request = mail_folders::delta::Get::new(
+            "https://graph.microsoft.com/v1.0/users/shared@example.com".to_string(),
+        );
+        let req = request.build_request()?;
+
+        let expected = uri::Uri::try_from(
+            "https://graph.microsoft.com/v1.0/users/shared@example.com/mailFolders/delta()",
+        )
+        .unwrap();
+        assert_eq!(*req.uri(), expected);
+
+        Ok(())
+    }
+
+    #[test]
     fn serialize_message_delta_with_filter() -> Result<(), Error> {
         let mut request = mail_folders::mail_folder_id::messages::delta::Get::new(
-            "https://graph.microsoft.com/v1.0".to_string(),
+            "https://graph.microsoft.com/v1.0/me".to_string(),
             "inbox".to_string(),
         );
         request.filter(FilterExpression::eq(
@@ -465,7 +484,7 @@ mod tests {
 
     #[test]
     fn serialize_mail_folders_with_multiple_odata_params() -> Result<(), Error> {
-        let mut request = mail_folders::Get::new("https://graph.microsoft.com/v1.0".to_string());
+        let mut request = mail_folders::Get::new("https://graph.microsoft.com/v1.0/me".to_string());
         let mut child_folders = ExpandOptions::new();
         child_folders.select([mail_folder::MailFolderSelection::DisplayName]);
         request.select([mail_folder::MailFolderSelection::DisplayName]);
@@ -485,7 +504,7 @@ mod tests {
 
     #[test]
     fn serialize_mail_folders_with_expand() -> Result<(), Error> {
-        let mut request = mail_folders::Get::new("https://graph.microsoft.com/v1.0".to_string());
+        let mut request = mail_folders::Get::new("https://graph.microsoft.com/v1.0/me".to_string());
         let mut child_folders = ExpandOptions::new();
         child_folders.select([mail_folder::MailFolderSelection::DisplayName]);
         request.expand([mail_folder::MailFolderExpand::ChildFolders(child_folders)]);
@@ -504,7 +523,7 @@ mod tests {
 
     #[test]
     fn serialize_expand_with_multiple_odata_params() -> Result<(), Error> {
-        let mut request = mail_folders::Get::new("https://graph.microsoft.com/v1.0".to_string());
+        let mut request = mail_folders::Get::new("https://graph.microsoft.com/v1.0/me".to_string());
         let mut child_folders = ExpandOptions::new();
         child_folders.select([mail_folder::MailFolderSelection::DisplayName]);
         child_folders.filter(FilterExpression::eq(filter_ident!("displayName"), "inbox"));

@@ -856,6 +856,70 @@ NS_IMETHODIMP ExchangeIncomingServer::SetExchangeUrl(const nsACString& value) {
   return SetStringValue("ews_url", value);
 }
 
+nsresult ExchangeIncomingServer::GetGraphMailbox(nsACString& aMailbox) {
+  aMailbox.Truncate();
+
+  nsAutoCString url;
+  nsresult rv = GetExchangeUrl(url);
+  NS_ENSURE_SUCCESS(rv, rv);
+
+  // A Microsoft 365 shared mailbox is addressed as
+  // `.../v1.0/users/<smtp-address>/...`. Anything else (notably
+  // `.../v1.0/me/`) has no mailbox segment, and this account targets the
+  // signed-in user's own mailbox.
+  constexpr auto kMarker = "/users/"_ns;
+  int32_t start = url.Find(kMarker);
+  if (start == kNotFound) {
+    return NS_OK;
+  }
+  start += kMarker.Length();
+
+  int32_t end = url.FindChar('/', start);
+  nsDependentCSubstring segment = (end == kNotFound)
+                                      ? Substring(url, start)
+                                      : Substring(url, start, end - start);
+  if (segment.IsEmpty()) {
+    return NS_OK;
+  }
+
+  // The segment may be percent-encoded in the URL; store the decoded address.
+  MsgUnescapeString(segment, 0, aMailbox);
+  return NS_OK;
+}
+
+NS_IMETHODIMP ExchangeIncomingServer::GetServerURI(nsACString& aResult) {
+  nsAutoCString mailbox;
+  nsresult rv = GetGraphMailbox(mailbox);
+  if (NS_FAILED(rv) || mailbox.IsEmpty()) {
+    // Regular account: keep the inherited `<storeType>://<username>@<hostname>`
+    // form.
+    return nsMsgIncomingServer::GetServerURI(aResult);
+  }
+
+  // Shared mailbox: derive the URI from the mailbox address rather than the
+  // username, so this account's folder URIs are unique and meaningful even
+  // though it authenticates as a different user.
+  nsAutoCString storeType;
+  rv = GetLocalStoreType(storeType);
+  NS_ENSURE_SUCCESS(rv, rv);
+
+  nsAutoCString hostname;
+  rv = GetHostname(hostname);
+  NS_ENSURE_SUCCESS(rv, rv);
+
+  nsAutoCString escapedMailbox;
+  MsgEscapeString(mailbox, nsINetUtil::ESCAPE_XALPHAS, escapedMailbox);
+  nsAutoCString escapedHostname;
+  MsgEscapeString(hostname, nsINetUtil::ESCAPE_URL_PATH, escapedHostname);
+
+  aResult.Assign(storeType);
+  aResult.AppendLiteral("://");
+  aResult.Append(escapedMailbox);
+  aResult.Append('@');
+  aResult.Append(escapedHostname);
+  return NS_OK;
+}
+
 NS_IMETHODIMP ExchangeIncomingServer::Shutdown() {
   if (mClient) {
     // The server is being removed, either because the user has removed the

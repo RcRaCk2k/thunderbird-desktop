@@ -34,6 +34,14 @@ pub trait AuthenticationProvider {
     /// Retrieves the username to authenticate with.
     fn username(&self) -> Result<nsCString, nsresult>;
 
+    /// The username to use for the OAuth2 identity (token lookup, custom
+    /// details, login storage). Defaults to [`username`](Self::username);
+    /// overridden for a shared-mailbox account, which represents one address
+    /// but signs in as a user with delegated access.
+    fn oauth_username(&self) -> Result<nsCString, nsresult> {
+        self.username()
+    }
+
     /// Retrieves the password to authenticate with. May be empty, e.g. if using
     /// OAuth2.
     fn password(&self) -> Result<nsString, nsresult>;
@@ -66,7 +74,7 @@ pub trait AuthenticationProvider {
     fn oauth2_override_details(&self) -> Result<RefPtr<IOAuth2CustomDetails>, nsresult> {
         let server_type = self.server_type()?;
         let hostname = self.hostname()?;
-        let username = self.username()?;
+        let username = self.oauth_username()?;
 
         let interop_factory = create_instance::<IExchangeLanguageInteropFactory>(
             c"@mozilla.org/messenger/exchange-interop;1",
@@ -266,6 +274,18 @@ impl AuthenticationProvider for nsIMsgIncomingServer {
         unsafe { self.GetUsername(&raw mut *username) }.to_result()?;
 
         Ok(username)
+    }
+
+    fn oauth_username(&self) -> Result<nsCString, nsresult> {
+        // A shared-mailbox account stores the delegated user in `oauth2.username`.
+        let oauth_username = self
+            .get_string_property("oauth2.username")
+            .unwrap_or_default();
+        if oauth_username.is_empty() {
+            self.username()
+        } else {
+            Ok(nsCString::from(oauth_username.as_str()))
+        }
     }
 
     fn password(&self) -> Result<nsString, nsresult> {

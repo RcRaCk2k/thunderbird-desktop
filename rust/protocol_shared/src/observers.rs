@@ -139,6 +139,83 @@ impl UrlPrefObserver {
     }
 }
 
+/// Like [`UrlPrefObserver`], but for an *optional* URL preference: an unset or
+/// empty preference value clears the inner [`RefCell`] to [`None`] rather than
+/// being treated as an error.
+///
+/// This is used for the `graph_base_url` account property, which overrides the
+/// generic endpoint when the account should talk to a specific mailbox (e.g. a
+/// Microsoft 365 shared mailbox).
+#[xpcom::xpcom(implement(nsIObserver), atomic)]
+pub(crate) struct OptionalUrlPrefObserver {
+    inner: Arc<RefCell<Option<Url>>>,
+}
+
+impl OptionalUrlPrefObserver {
+    /// Creates a new [`OptionalUrlPrefObserver`], and converts it into the more
+    /// generic type [`nsIObserver`] before returning.
+    pub(crate) fn new_observer(
+        value: Arc<RefCell<Option<Url>>>,
+    ) -> Result<RefPtr<nsIObserver>, nsresult> {
+        let obs = OptionalUrlPrefObserver::allocate(InitOptionalUrlPrefObserver { inner: value });
+
+        obs.query_interface::<nsIObserver>()
+            .ok_or(nserror::NS_ERROR_UNEXPECTED)
+    }
+
+    xpcom_method!(observe => Observe(aSubject: *const nsISupports, aTopic: *const c_char, aData: *const u16));
+    fn observe(
+        &self,
+        subject: &nsISupports,
+        _topic: *const c_char,
+        data: *const u16,
+    ) -> Result<(), nsresult> {
+        // SAFETY: see the equivalent comment in `UrlPrefObserver::observe`.
+        let pref_name = unsafe { parse_utf16_lossy(data) };
+        let pref_name = CString::new(pref_name).or(Err(nserror::NS_ERROR_INVALID_ARG))?;
+
+        let pref_branch = subject
+            .query_interface::<nsIPrefBranch>()
+            .ok_or(nserror::NS_ERROR_UNEXPECTED)?;
+
+        let mut new_value = nsCString::new();
+        match unsafe { pref_branch.GetCharPref(pref_name.as_ptr(), &raw mut *new_value) }
+            .to_result()
+        {
+            Ok(_) => (),
+            Err(rv) => match rv {
+                // `GetCharPref` returns `NS_ERROR_UNEXPECTED` if the pref does
+                // not have a value; `new_value` is already empty, so treat that
+                // the same as an unset (empty) value.
+                nserror::NS_ERROR_UNEXPECTED => {}
+                _ => return Err(rv),
+            },
+        }
+
+        self.inner
+            .replace(parse_optional_url(&new_value.to_string()));
+
+        Ok(())
+    }
+}
+
+/// Parse a possibly-empty string into an optional [`Url`], logging and
+/// discarding unparseable non-empty values.
+pub(crate) fn parse_optional_url(raw: &str) -> Option<Url> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return None;
+    }
+
+    match Url::parse(raw) {
+        Ok(url) => Some(url),
+        Err(err) => {
+            log::error!("ignoring unparseable graph_base_url {raw:?}: {err}");
+            None
+        }
+    }
+}
+
 /// What action to perform when the [`HttpAuthObserver`] gets notified.
 enum AuthChangeAction {
     /// Refresh the auth cache entry for the current server.
