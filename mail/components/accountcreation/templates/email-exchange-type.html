@@ -56,6 +56,20 @@
           </account-hub-radio-card-large>
         </fieldset>
         <div class="panel">
+          <div id="exchangeTypeExistingConnectionRow" hidden="hidden">
+            <account-hub-select
+              id="exchangeTypeExistingConnection"
+              l10n-label-id="account-hub-exchange-type-existing-connection"
+            >
+              <option
+                id="exchangeTypeExistingConnectionNone"
+                data-l10n-id="account-hub-exchange-type-existing-connection-none"
+                value=""
+                selected="selected"
+              ></option>
+            </account-hub-select>
+          </div>
+          <div id="exchangeTypeManualAuthFields">
           <account-hub-input
             id="exchangeTypeUsername"
             type="text"
@@ -149,6 +163,7 @@
                 classes="input-field"
               ></account-hub-input>
             </div>
+          </div>
           </div>
         </div>
       </div>

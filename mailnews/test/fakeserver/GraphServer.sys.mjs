@@ -60,6 +60,14 @@ export class GraphServer extends MockServer {
   #username;
 
   /**
+   * The user ID (mailbox) addressed by the most recent request using a
+   * `/users/{user-id}/...` path, or `null` if there hasn't been one.
+   *
+   * @type {?string}
+   */
+  lastRequestedUserId = null;
+
+  /**
    * The password that must be supplied on requests to this server if HTTP
    * basic authentication is used.
    *
@@ -466,6 +474,7 @@ export class GraphServer extends MockServer {
     const idMatch = userIdPathRegex.exec(resourcePath);
     if (idMatch) {
       userId = idMatch[1];
+      this.lastRequestedUserId = userId;
       operationPath = operationPath.replace(idMatch[0], "");
     }
 

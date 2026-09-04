@@ -424,6 +424,12 @@ export class ConfigVerifier {
         if (config.incoming.exchangeURL) {
           this.server.setStringValue("ews_url", config.incoming.exchangeURL);
         }
+        if (config.incoming.oauthUsername) {
+          this.server.setStringValue(
+            "oauth2.username",
+            config.incoming.oauthUsername
+          );
+        }
         if (config.incoming.easURL) {
           this.server.setStringValue("eas_url", config.incoming.easURL);
         }

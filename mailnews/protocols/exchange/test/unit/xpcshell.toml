@@ -58,6 +58,8 @@ tags = ["foldernames"]
 
 ["test_server_version.js"]
 
+["test_sharedMailbox.js"]
+
 ["test_syncFolderHierarchy.js"]
 
 ["test_syncMessagesForFolder.js"]

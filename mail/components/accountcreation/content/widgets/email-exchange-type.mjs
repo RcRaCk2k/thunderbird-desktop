@@ -153,6 +153,37 @@ class EmailExchangeType extends AccountHubStep {
    */
   #ewsAuthenticationMethod = UNSELECTED_AUTH_METHOD;
 
+  /**
+   * Row wrapping the "reuse existing sign-in" dropdown.
+   *
+   * @type {HTMLElement}
+   */
+  #existingConnectionRow;
+
+  /**
+   * Dropdown listing usernames that already have an OAuth token for this
+   * provider, so it can be reused instead of signing in again.
+   *
+   * @type {AccountHubSelect}
+   */
+  #existingConnectionSelect;
+
+  /**
+   * Wrapper around the username, authentication method and custom OAuth
+   * fields. Hidden while an existing sign-in is picked from the dropdown,
+   * since those are then fully determined.
+   *
+   * @type {HTMLElement}
+   */
+  #manualAuthFields;
+
+  /**
+   * Number of reusable existing sign-ins currently offered.
+   *
+   * @type {number}
+   */
+  #existingConnectionCount = 0;
+
   connectedCallback() {
     if (this.hasConnected) {
       return;
@@ -191,6 +222,15 @@ class EmailExchangeType extends AccountHubStep {
     this.#oauthCustomOptions = this.querySelector("#exchangeTypeOauthCustom");
     this.#oauthTenantInput = this.querySelector("#exchangeTypeOauthTenant");
     this.#oauthApplicationInput = this.querySelector("#exchangeTypeOauthApp");
+    this.#existingConnectionRow = this.querySelector(
+      "#exchangeTypeExistingConnectionRow"
+    );
+    this.#existingConnectionSelect = this.querySelector(
+      "#exchangeTypeExistingConnection"
+    );
+    this.#manualAuthFields = this.querySelector(
+      "#exchangeTypeManualAuthFields"
+    );
     this.#authenticationSelect.select.ariaControlsElements = [
       this.#oauthOptions,
     ];
@@ -214,6 +254,10 @@ class EmailExchangeType extends AccountHubStep {
   handleEvent(event) {
     switch (event.type) {
       case "change":
+        if (event.target?.id === "exchangeTypeExistingConnection") {
+          this.#onExistingConnectionSelected();
+          break;
+        }
         this.#updateAuthenticationOptions();
         break;
       case "input":
@@ -264,8 +308,112 @@ class EmailExchangeType extends AccountHubStep {
 
     this.#selectedAccountType = selectedAccountType;
     this.#updateOauthOptions();
+    this.#updateExistingConnectionState();
     this.#updateUnsupportedOAuthBanner();
     this.#checkFormValidity();
+  }
+
+  /**
+   * Whether an existing sign-in is currently picked from the dropdown (as
+   * opposed to "Enter a username").
+   *
+   * @returns {boolean}
+   */
+  #isUsingExistingConnection() {
+    return (
+      !this.#existingConnectionRow.hidden &&
+      Boolean(this.#existingConnectionSelect.value)
+    );
+  }
+
+  /**
+   * Show the "reuse existing sign-in" dropdown whenever there is at least one
+   * reusable sign-in, and hide the username / authentication / custom-OAuth
+   * fields while one is picked (they're then fully determined).
+   */
+  #updateExistingConnectionState() {
+    const showDropdown = this.#existingConnectionCount > 0;
+    this.#existingConnectionRow.hidden = !showDropdown;
+    if (!showDropdown && this.#existingConnectionSelect.value) {
+      this.#existingConnectionSelect.value = "";
+    }
+    this.#manualAuthFields.hidden = this.#isUsingExistingConnection();
+    this.#checkFormValidity();
+  }
+
+  /**
+   * React to a change in the "reuse existing sign-in" dropdown.
+   */
+  #onExistingConnectionSelected() {
+    const username = this.#existingConnectionSelect.value;
+    if (username) {
+      // Keep the (hidden) username field in sync for captureState/validation.
+      this.#usernameInput.value = username;
+      // Reusing an existing token implies the default OAuth configuration.
+      this.#defaultOauthCheckbox.checked = true;
+    }
+    this.#updateExistingConnectionState();
+    this.#updateOauthOptions();
+    this.#checkFormValidity();
+  }
+
+  /**
+   * Populate the "reuse existing sign-in" dropdown with the usernames that
+   * already hold an OAuth token for the provider of the configured service URL.
+   */
+  async #populateExistingConnections() {
+    this.#existingConnectionCount = 0;
+    // Keep only the placeholder option, drop any previously added entries.
+    for (const option of [...this.#existingConnectionSelect.children]) {
+      if (option.id !== "exchangeTypeExistingConnectionNone") {
+        option.remove();
+      }
+    }
+    this.#existingConnectionSelect.value = "";
+
+    const issuer = this.#getOAuthDetails()?.issuer;
+    if (!issuer) {
+      this.#updateExistingConnectionState();
+      return;
+    }
+
+    let usernames = [];
+    try {
+      const logins = await Services.logins.searchLoginsAsync({
+        origin: `oauth://${issuer}`,
+      });
+      usernames = [
+        ...new Set(logins.map(login => login.username).filter(Boolean)),
+      ].sort((a, b) => a.localeCompare(b));
+    } catch (error) {
+      console.error("Failed to read existing OAuth sign-ins:", error);
+    }
+
+    const options = usernames.map(username => {
+      const option = document.createElement("option");
+      option.value = username;
+      option.textContent = username;
+      return option;
+    });
+    if (options.length) {
+      this.#existingConnectionSelect.append(...options);
+    }
+
+    this.#existingConnectionCount = usernames.length;
+
+    // Default to reusing a sign-in (so the username/auth fields start hidden):
+    // prefer one matching the username already in the config, otherwise the
+    // first. The user can still switch to "Enter a username".
+    if (usernames.length) {
+      const configured = this.#currentConfig.incoming.username;
+      const preselect = usernames.includes(configured)
+        ? configured
+        : usernames[0];
+      this.#existingConnectionSelect.value = preselect;
+      this.#usernameInput.value = preselect;
+    }
+
+    this.#updateExistingConnectionState();
   }
 
   /**
@@ -332,7 +480,8 @@ class EmailExchangeType extends AccountHubStep {
    */
   #checkFormValidity() {
     const completed =
-      Boolean(this.#authenticationSelect.value) && this.#form.checkValidity();
+      this.#isUsingExistingConnection() ||
+      (Boolean(this.#authenticationSelect.value) && this.#form.checkValidity());
     this.dispatchEvent(
       new CustomEvent("config-updated", {
         bubbles: true,
@@ -432,6 +581,7 @@ class EmailExchangeType extends AccountHubStep {
         ? String(Ci.nsMsgAuthMethod.OAuth2)
         : this.#ewsAuthenticationMethod;
     this.#updateAuthenticationOptions();
+    this.#populateExistingConnections().catch(console.error);
   }
 
   /**
@@ -449,11 +599,43 @@ class EmailExchangeType extends AccountHubStep {
     config.incoming.hostname = hostname;
     config.incoming.port = 443;
     config.incoming.socketType = Ci.nsMsgSocketType.SSL;
+    config.incoming.oauthSettings = null;
+
+    if (this.#isUsingExistingConnection()) {
+      // Reuse an existing account's OAuth sign-in (and token).
+      const signInAs = this.#existingConnectionSelect.value;
+      // The mailbox this account represents is its email address. For
+      // convenience, a service URL of the form `.../v1.0/users/<mailbox>/`
+      // (as used by earlier versions of this feature) is also accepted: the
+      // mailbox is taken from it and the URL reduced to the bare endpoint,
+      // since the Graph client builds `/v1.0/users/<username>/...` itself.
+      let mailbox = config.identity.emailAddress;
+      const exchangeURL = URL.parse(config.incoming.exchangeURL);
+      const mailboxMatch = /\/users\/([^/]+)\/?$/.exec(
+        exchangeURL?.pathname ?? ""
+      );
+      if (mailboxMatch) {
+        mailbox = decodeURIComponent(mailboxMatch[1]);
+        config.incoming.exchangeURL = `${exchangeURL.origin}/`;
+      }
+      if (mailbox && mailbox.toLowerCase() !== signInAs.toLowerCase()) {
+        // Shared mailbox: the account represents `mailbox`, but authenticates
+        // as `signInAs` (which has delegated access).
+        config.incoming.username = mailbox;
+        config.incoming.oauthUsername = signInAs;
+      } else {
+        config.incoming.username = signInAs;
+        config.incoming.oauthUsername = null;
+      }
+      config.incoming.auth = Ci.nsMsgAuthMethod.OAuth2;
+      return config;
+    }
+    config.incoming.oauthUsername = null;
+
     config.incoming.auth = this.#authenticationSelect.value
       ? InputSanitizer.integer(this.#authenticationSelect.value)
       : 0;
     config.incoming.username = this.#usernameInput.value;
-    config.incoming.oauthSettings = null;
 
     if (
       config.incoming.auth == Ci.nsMsgAuthMethod.OAuth2 &&
