@@ -8,3 +8,11 @@ JAR_MANIFESTS += ["jar.mn"]
 
 include("../branding-common.mozbuild")
 ThunderbirdBranding()
+
+if CONFIG["MOZ_WIDGET_TOOLKIT"] == "gtk":
+    # Desktop launcher + installer script, so the taskbar shows our icon
+    # (see graphposto365-install.sh).
+    FINAL_TARGET_FILES += [
+        "graphposto365-install.sh",
+        "graphposto365.desktop.in",
+    ]

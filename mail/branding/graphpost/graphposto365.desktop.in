@@ -1,0 +1,17 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=GraphPost O365
+GenericName=Mail Client
+GenericName[de]=E-Mail-Programm
+Comment=Email with Microsoft 365 shared mailbox support
+Comment[de]=E-Mail mit Unterstützung für Microsoft-365-Shared-Mailboxes
+Exec="@INSTALL_DIR@/thunderbird" %u
+Icon=graphposto365
+Terminal=false
+Categories=Network;Email;
+MimeType=x-scheme-handler/mailto;message/rfc822;
+StartupNotify=true
+# Must match the Wayland app_id / X11 WM_CLASS, which is the remoting name
+# (MOZ_APP_REMOTINGNAME in configure.sh).
+StartupWMClass=graphposto365

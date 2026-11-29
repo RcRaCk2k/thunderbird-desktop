@@ -227,6 +227,10 @@
 #elifdef UNIX_BUT_NOT_MAC
 @RESPATH@/chrome/icons/default/*.png
 @RESPATH@/chrome/icons/default/*.svg
+#ifdef MOZ_GTK
+; GraphPost O365 branding only: desktop launcher and its installer script.
+@RESPATH@/graphposto365*
+#endif
 #endif
 
 ; Gloda
