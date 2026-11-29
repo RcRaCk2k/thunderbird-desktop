@@ -172,6 +172,15 @@ account-hub-exchange-type-username = Username
 
 account-hub-exchange-type-username-hint = Typically your email address or Active Directory UPN.
 
+# Dropdown offered when OAuth2 is selected and the account already has a sign-in
+# for the same provider. Picking one reuses that account's OAuth token instead
+# of signing in again — handy for a shared mailbox.
+account-hub-exchange-type-existing-connection = Reuse sign-in from an existing account
+
+# The first entry of the "Reuse sign-in" dropdown: keep entering a username by hand.
+account-hub-exchange-type-existing-connection-none =
+    .label = Enter a username
+
 account-hub-exchange-type-authentication = Authentication Method
 
 # Checkbox that can be unchecked to use a custom OAuth config.

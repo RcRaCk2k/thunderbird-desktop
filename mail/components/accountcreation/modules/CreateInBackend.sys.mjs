@@ -117,6 +117,11 @@ async function createAccountInBackend(config) {
   if (config.incoming.exchangeURL) {
     inServer.setStringValue("ews_url", config.incoming.exchangeURL);
   }
+  if (config.incoming.oauthUsername) {
+    // Shared mailbox: sign in / reuse the OAuth token as this user rather than
+    // `username` (which is the mailbox address).
+    inServer.setStringValue("oauth2.username", config.incoming.oauthUsername);
+  }
   if (config.incoming.easURL) {
     inServer.setStringValue("eas_url", config.incoming.easURL);
   }
