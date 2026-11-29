@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+<title>Mail Graph Cloud Connector</title>
+<defs>
+<linearGradient id="bg" x2=".8" y2="1"><stop stop-color="#098fdf"/><stop offset=".5" stop-color="#0649bd"/><stop offset="1" stop-color="#08267e"/></linearGradient>
+<linearGradient id="cyan" x2="0.7" y2="1"><stop stop-color="#48f4fa"/><stop offset="1" stop-color="#0094dd"/></linearGradient>
+<linearGradient id="mail" x2=".7" y2="1"><stop stop-color="#fff"/><stop offset="1" stop-color="#b9e8fc"/></linearGradient>
+<linearGradient id="arrow"><stop stop-color="#00d9f3"/><stop offset="1" stop-color="#fff"/></linearGradient>
+<clipPath id="tile"><rect x="12" y="12" width="232" height="232" rx="52"/></clipPath>
+</defs>
+<rect x="12" y="12" width="232" height="232" rx="52" fill="url(#bg)"/>
+<g clip-path="url(#tile)">
+<path d="M0 209Q45 194 105 221T256 190V256H0Z" fill="#087de0" opacity=".55"/>
+<path d="M65 256Q135 224 256 180V256Z" fill="url(#cyan)" opacity=".55"/>
+</g>
+<path d="M148 102C130 102 130 76 147 73C151 49 181 40 195 59C200 65 202 72 202 78C229 76 244 111 221 129H156Z" fill="url(#cyan)"/>
+<path d="M73 105C97 74 126 67 151 85L158 77L166 103L139 100L144 92C124 80 103 85 85 107Z" fill="url(#arrow)"/>
+<path d="M181 174C157 212 117 221 88 199L80 208L71 181L99 182L92 191C119 207 147 197 166 171Z" fill="url(#arrow)"/>
+<rect x="28" y="87" width="88" height="82" rx="13" fill="url(#cyan)" transform="rotate(7 72 128)"/>
+<rect x="38" y="101" width="90" height="77" rx="10" fill="url(#mail)"/>
+<path d="M46 115L77 137Q83 142 89 137L120 115" fill="none" stroke="#198ed5" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M50 154H100M50 165H89" stroke="#3699d5" stroke-width="5" stroke-linecap="round"/>
+<g stroke="#effbff" stroke-width="4.5" stroke-linejoin="round" fill="none"><path d="M181 95L216 115V158L181 178L146 158V115Z M181 95V136L146 115M181 136L216 115M181 136L146 158M181 136L216 158"/></g>
+<g fill="#00bce9" stroke="#effbff" stroke-width="4.5"><circle cx="181" cy="95" r="9"/><circle cx="146" cy="115" r="8"/><circle cx="216" cy="115" r="8"/><circle cx="146" cy="158" r="8"/><circle cx="216" cy="158" r="8"/><circle cx="181" cy="136" r="12"/></g>
+</svg>
