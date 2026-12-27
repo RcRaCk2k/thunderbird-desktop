@@ -11,6 +11,7 @@ prefs = [
   "mail.accountmanager.accounts=account2,account1",
   "mail.accountmanager.defaultaccount=account2",
   "mail.accountmanager.localfoldersserver=server1",
+  "mail.appearance.design=classic",
   "mail.certificate-check.loglevel=All",
   "mail.identity.id1.fullName=Tinderbox",
   "mail.identity.id1.htmlSigFormat=false",

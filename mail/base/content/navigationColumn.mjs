@@ -10,7 +10,11 @@
 
 const root = document.documentElement;
 
-/** @type {?number} - The pending animation frame request, if any. */
+/**
+ * The pending animation frame request, if any.
+ *
+ * @type {?number}
+ */
 let measureFrame = null;
 
 const observer = new ResizeObserver(() => {
@@ -22,10 +26,18 @@ const observer = new ResizeObserver(() => {
   });
 });
 
-/** @type {?Element} - The navigation column of the current tab. */
+/**
+ * The navigation column of the current tab.
+ *
+ * @type {?Element}
+ */
 let column = null;
 
-/** @type {?Window} - The about:3pane window of the current tab. */
+/**
+ * The about:3pane window of the current tab.
+ *
+ * @type {?Window}
+ */
 let about3Pane = null;
 
 /**
