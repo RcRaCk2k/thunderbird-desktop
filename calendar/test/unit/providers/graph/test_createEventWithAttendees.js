@@ -239,7 +239,9 @@ add_task(async function testOnlyInviteToOwnMeetings() {
     attendee.id = "attendee@example.com";
     newEvent.addAttendee(attendee);
 
+    calendar.startBatch();
     const addedEvent = await calendar.addItem(newEvent);
+    calendar.endBatch();
     Assert.deepEqual(
       graphServer.getCalendarEvent(addedEvent.id).attendees.map(a => a.emailAddress.address),
       expected,

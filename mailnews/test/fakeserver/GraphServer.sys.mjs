@@ -1826,20 +1826,12 @@ function syntheticRecipientsToGraph(recipients) {
 }
 
 /**
- * Return true if, and only if a string represents a date.
+ * Return true if, and only if a string represents a date, or midnight of a day
+ * without a time zone.
  *
  * @param {string} s
  * @returns {boolean}
  */
 function isMidnightDate(s) {
-  const date = new Date(s);
-  if (
-    isNaN(date.valueOf()) ||
-    date.getUTCHours() != 0 ||
-    date.getUTCMinutes() != 0 ||
-    date.getUTCSeconds() != 0
-  ) {
-    return false;
-  }
-  return true;
+  return /^\d{4}-\d{2}-\d{2}(T00:00:00(\.0+)?)?$/.test(s);
 }
