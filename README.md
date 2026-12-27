@@ -21,7 +21,7 @@
 GraphPost O365 basiert auf dem Quellcode von [Mozilla Thunderbird](https://github.com/thunderbird/thunderbird-desktop) und spricht mit Microsoft 365 über die Microsoft-Graph-API. Die übrigen Funktionen von Thunderbird sind weiterhin enthalten.
 
 > [!WARNING]
-> GraphPost O365 ist eine **Vorabversion** auf Basis des Thunderbird-Entwicklungszweigs (163.0a1). Die Programme sind nicht signiert und aktualisieren sich nicht automatisch. Der Versand aus einer Shared Mailbox ist noch nicht mit einem echten Microsoft-365-Tenant getestet.
+> GraphPost O365 ist eine **Vorabversion** auf Basis des Thunderbird-Entwicklungszweigs (164.0a1). Die Programme sind nicht signiert und aktualisieren sich nicht automatisch. Der Versand aus einer Shared Mailbox ist noch nicht mit einem echten Microsoft-365-Tenant getestet.
 
 ## Was GraphPost anders macht
 
@@ -45,6 +45,7 @@ Ein freigegebenes Postfach wie `info@firma.example` hat in der Regel kein eigene
 - Termine anlegen, ändern und löschen, auch in Kalendern mit Offline-Unterstützung
 - Ort, Beschreibung und ganztägige Termine
 - Serientermine samt Ausnahmen und abgesagten Einzelterminen
+- Teilnehmer: Legst du einen Termin mit Teilnehmern an, verschickt Microsoft 365 die Einladungen
 - Fehlt die Berechtigung für den Kalender, fragt GraphPost beim Hinzufügen nach einer neuen Anmeldung. E-Mail funktioniert währenddessen weiter.
 
 ![Wochenansicht des Kalenders mit Beispielterminen](mail/branding/graphpost/readme/calendar-week.png)
