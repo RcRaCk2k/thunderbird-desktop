@@ -147,6 +147,20 @@
                 "note": "No <var>Content-Language</var> header is added if the user has enabled the <var>mail.suppress_content_language</var> preference."
               }
             ]
+          },
+          "deliveryFormat": {
+            "annotations": [
+              {
+                "note": "If a plain text body and an HTML body is included in the message, the plain text body is always derived from the included HTML body. It is not possible to specify two independent values via <var>body</var> and <var>plainTextBody</var>."
+              }
+            ]
+          },
+          "attachments": {
+            "annotations": [
+              {
+                "note": "$(ref:compose.ComposeAttachment) objects are included as real file attachments, not as cloudFile links."
+              }
+            ]
           }
         }
       }
@@ -194,6 +208,9 @@
                     "code": "includes/messages/decodeBinaryString.js"
                   },
                   {
+                    "note": "The function decodes a binary string using the given encoding format and returns a JavaScript string. It produces mangled output if used with anything but a binary input string."
+                  },
+                  {
                     "text": "See MDN for $(url:input-encoding)[supported input encodings]."
                   }
                 ]
@@ -201,6 +218,36 @@
             }
           }
         ]
+      },
+      {
+        "name": "sendMessage",
+        "annotations": [
+          {
+            "note": "If no <var>deliveryFormat</var> is specified, the message is sent as plain text when the body contains no HTML formatting."
+          },
+          {
+            "note": "It is possible to pass in a $(ref:compose.ComposeDetails) object as the <var>details</var> parameter, and it will be interpreted as a $(ref:messages.NewMessageDetails) object."
+          }
+        ]
+      },
+      {
+        "name": "saveMessage",
+        "annotations": [
+          {
+            "note": "If no <var>deliveryFormat</var> is specified, the message is saved as plain text when the body contains no HTML formatting."
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "namespace": "messages.tags",
+    "examples": [
+      {
+        "text": "Creates a tag, if it does not exist yet, and applies it to all messages of a sender."
+      },
+      {
+        "code": "includes/messages_tags/example.js"
       }
     ]
   }

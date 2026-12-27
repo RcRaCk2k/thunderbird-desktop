@@ -4,7 +4,14 @@
 
 use std::sync::Arc;
 
-use ms_graph_tb::{OperationBody, paths::users::user_id::calendars::calendar_id::events};
+use ms_graph_tb::{
+    OperationBody,
+    paths::users::user_id::calendars::calendar_id::events,
+    types::{
+        attendee::Attendee, attendee_base::AttendeeBase, attendee_type::AttendeeType,
+        email_address::EmailAddress, recipient::Recipient,
+    },
+};
 use protocol_shared::{
     ServerType,
     client::DoOperation,
@@ -19,6 +26,9 @@ use crate::{
 struct DoCreateCalendarEvent {
     calendar_id: String,
     fields: CalendarEventFields,
+    attendee_email_addresses: Vec<String>,
+    attendee_common_names: Vec<String>,
+    attendee_types: Vec<String>,
 }
 
 impl<ServerT: ServerType> DoOperation<XpComGraphClient<ServerT>, XpComGraphError>
@@ -32,7 +42,46 @@ impl<ServerT: ServerType> DoOperation<XpComGraphClient<ServerT>, XpComGraphError
         &mut self,
         client: &XpComGraphClient<ServerT>,
     ) -> Result<Self::Okay, XpComGraphError> {
-        let event = self.fields.to_graph_event();
+        // Validate the input array lengths.
+        if (self.attendee_common_names.len() != self.attendee_email_addresses.len())
+            || (self.attendee_types.len() != self.attendee_email_addresses.len())
+        {
+            log::error!("The number of attendee names, addresses and types do not match");
+            return Err(XpComGraphError::from(nserror::NS_ERROR_UNEXPECTED));
+        }
+
+        let attendees: Vec<Attendee> = self
+            .attendee_email_addresses
+            .iter()
+            .zip(&self.attendee_common_names)
+            .zip(&self.attendee_types)
+            .map(|((email, common_name), type_str)| Attendee {
+                attendee_base: AttendeeBase {
+                    r#type: Some(match type_str.as_str() {
+                        "required" => AttendeeType::Required,
+                        "optional" => AttendeeType::Optional,
+                        "resource" => AttendeeType::Resource,
+                        _ => {
+                            log::warn!(
+                                "Invalid attendee type '{}', defaulting to required",
+                                type_str
+                            );
+                            AttendeeType::Required
+                        }
+                    }),
+                    recipient: Recipient {
+                        email_address: Some(EmailAddress {
+                            address: Some(Some(email.clone())),
+                            name: Some(Some(common_name.clone())),
+                        }),
+                    },
+                },
+                ..Default::default()
+            })
+            .collect();
+
+        let mut event = self.fields.to_graph_event();
+        event.attendees = Some(attendees);
 
         let base_url = client.base_api_url()?.to_string();
         let request = events::Post::new(
@@ -72,11 +121,17 @@ impl<ServerT: ServerType> XpComGraphClient<ServerT> {
         self: Arc<XpComGraphClient<ServerT>>,
         calendar_id: String,
         fields: CalendarEventFields,
+        attendee_email_addresses: Vec<String>,
+        attendee_common_names: Vec<String>,
+        attendee_types: Vec<String>,
         listener: SafeExchangeSimpleOperationListener,
     ) {
         let operation = DoCreateCalendarEvent {
             calendar_id,
             fields,
+            attendee_email_addresses,
+            attendee_common_names,
+            attendee_types,
         };
         operation.handle_operation(&self, &listener).await;
     }

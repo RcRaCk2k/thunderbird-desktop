@@ -4,6 +4,8 @@ prefs = ["calendar.graph.enabled=true"]
 
 ["test_createEvent.js"]
 
+["test_createEventWithAttendees.js"]
+
 ["test_eventDetails.js"]
 
 ["test_graphCalendar.js"]

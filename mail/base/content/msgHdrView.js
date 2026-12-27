@@ -9,7 +9,6 @@
 
 /* import-globals-from ../../../../toolkit/content/contentAreaUtils.js */
 /* import-globals-from ../../../calendar/base/content/imip-bar.js */
-/* import-globals-from ../../../mailnews/extensions/newsblog/newsblogOverlay.js */
 /* import-globals-from ../../extensions/smime/content/msgHdrViewSMIMEOverlay.js */
 /* import-globals-from aboutMessage.js */
 /* import-globals-from editContactPanel.js */
@@ -28,7 +27,14 @@ var { XPCOMUtils } = ChromeUtils.importESModule(
 var { MailServices } = ChromeUtils.importESModule(
   "resource:///modules/MailServices.sys.mjs"
 );
+var { FeedUtils } = ChromeUtils.importESModule(
+  "resource:///modules/FeedUtils.sys.mjs"
+);
 
+var { FeedMessageHandler } = ChromeUtils.importESModule(
+  "moz-src:///comm/mailnews/extensions/newsblog/FeedMessageHandler.mjs",
+  { global: "current" }
+);
 ChromeUtils.defineESModuleGetters(this, {
   AttachmentInfo: "resource:///modules/AttachmentInfo.sys.mjs",
   DragUtils: "moz-src:///comm/mail/modules/DragUtils.sys.mjs",
@@ -77,6 +83,11 @@ XPCOMUtils.defineLazyServiceGetter(
   "gHandlerService",
   "@mozilla.org/uriloader/handler-service;1",
   Ci.nsIHandlerService
+);
+// Use the clipboard helper rather than navigator.clipboard.writeText(), as the
+// helper also populates the selection clipboard on Linux.
+ChromeUtils.defineLazyGetter(this, "gClipboardHelper", () =>
+  Cc["@mozilla.org/widget/clipboardhelper;1"].getService(Ci.nsIClipboardHelper)
 );
 
 // Warning: It's critical that the code in here for displaying the message
@@ -231,7 +242,7 @@ class FolderDBListener {
   /** @implements {nsIDBChangeListener} */
   onHdrFlagsChanged(hdrChanged, oldFlags, newFlags) {
     // Bail out if the changed message isn't the one currently displayed.
-    if (hdrChanged != gMessage) {
+    if (!hdrChanged.equals(gMessage)) {
       return;
     }
 
@@ -262,7 +273,7 @@ class FolderDBListener {
   onHdrPropertyChanged(hdrToChange, property, preChange) {
     // Not interested before a change, or if the message isn't the one displayed,
     // or an .eml file from disk or an attachment.
-    if (preChange || gMessage != hdrToChange) {
+    if (preChange || !gMessage.equals(hdrToChange)) {
       return;
     }
     switch (property) {
@@ -452,11 +463,6 @@ async function OnLoadMsgHeaderPane() {
     new Event("messagepane-loaded", { bubbles: false, cancelable: true })
   );
 
-  getMessagePaneBrowser().addProgressListener(
-    messageProgressListener,
-    Ci.nsIWebProgress.NOTIFY_STATE_REQUEST
-  );
-
   gHeaderCustomize.init();
 
   // Prevent message header view toolbar buttons (except menu popups) and
@@ -517,208 +523,11 @@ var MsgHdrViewObserver = {
 };
 
 /**
- * Receives a message's headers as we display the message through our mime converter.
+ * Receives a message's headers from MailMessageParent as we display the message.
  *
- * @see {nsIMailChannel}
- * @implements {nsIMailProgressListener}
- * @implements {nsIWebProgressListener}
- * @implements {nsISupportsWeakReference}
+ * @see {MailMessageParent}
  */
 var messageProgressListener = {
-  QueryInterface: ChromeUtils.generateQI([
-    "nsIMailProgressListener",
-    "nsIWebProgressListener",
-    "nsISupportsWeakReference",
-  ]),
-
-  /**
-   * Checks if a channel is for the currently loading message. This could
-   * return false if `displayMessage` is called again before an existing load
-   * completes (possibly before it even begins).
-   *
-   * @param {nsIChannel} channel
-   * @returns {boolean}
-   */
-  _channelIsCurrent(channel) {
-    if (!gMessageURI) {
-      return false;
-    }
-    if (gMessageURI.startsWith("file:")) {
-      // File messages always open in a new about:message, so we don't have to
-      // handle the fact that the channel has a mailbox: URI, not a file: one.
-      return true;
-    }
-    channel.QueryInterface(Ci.nsIChannel);
-    const messageService = MailServices.messageServiceFromURI(gMessageURI);
-    return channel.URI.equals(messageService.getUrlForUri(gMessageURI));
-  },
-
-  /**
-   * Step 1: A message has started loading (if the flags include STATE_START).
-   *
-   * @param {nsIWebProgress} webProgress
-   * @param {nsIRequest} request
-   * @param {integer} stateFlags
-   * @param {nsresult} _status
-   * @see {nsIWebProgressListener}
-   */
-  onStateChange(webProgress, request, stateFlags, _status) {
-    // Only the document load of the message pane itself, not loads of the
-    // same message from within the message content.
-    if (
-      !(request instanceof Ci.nsIMailChannel) ||
-      !(stateFlags & Ci.nsIWebProgressListener.STATE_START) ||
-      !webProgress.isTopLevel ||
-      request.QueryInterface(Ci.nsIChannel).loadInfo
-        .externalContentPolicyType != Ci.nsIContentPolicy.TYPE_DOCUMENT ||
-      !this._channelIsCurrent(request)
-    ) {
-      return;
-    }
-    // Clear the previously displayed message.
-    // Note: Using .hidden = true or .style.display = "none" causes white
-    // flicker in dark mode.
-    const previousBodyElement = getMessagePaneBrowser().contentDocument?.body;
-    if (previousBodyElement) {
-      previousBodyElement.innerHTML = "";
-    }
-    gMessageNotificationBar.clearMsgNotifications();
-
-    request.listener = this;
-    request.openpgpSink = openpgpSink;
-    request.smimeSink = smimeSink;
-    this.onStartHeaders();
-  },
-
-  /**
-   * Step 2: The message headers are available on the channel.
-   *
-   * @param {nsIMailChannel} mailChannel
-   * @see {nsIMailProgressListener}
-   */
-  onHeadersComplete(mailChannel) {
-    if (!this._channelIsCurrent(mailChannel)) {
-      return;
-    }
-    window.msgLoading = true;
-    window.dispatchEvent(
-      new CustomEvent("MsgLoading", { detail: gMessage, bubbles: true })
-    );
-
-    getMessagePaneBrowser().addEventListener(
-      "DOMContentLoaded",
-      event => this.onDOMContentLoaded(event),
-      { once: true }
-    );
-    this.processHeaders(mailChannel.headerNames, mailChannel.headerValues);
-  },
-
-  /**
-   * Step 3: The parser has finished reading the body of the message.
-   *
-   * @param {nsIMailChannel} mailChannel
-   * @see {nsIMailProgressListener}
-   */
-  onBodyComplete(mailChannel) {
-    if (!this._channelIsCurrent(mailChannel)) {
-      return;
-    }
-
-    if (
-      mailChannel.URI instanceof Ci.nsIMsgMailNewsUrl &&
-      mailChannel.URI.errorCode
-    ) {
-      // This appears to be an NNTP message that couldn't be successfully
-      // retrieved from the server.
-      return;
-    }
-
-    autoMarkAsRead();
-  },
-
-  /**
-   * Step 4: The attachment information is available on the channel.
-   *
-   * @param {nsIMailChannel} mailChannel
-   * @see {nsIMailProgressListener}
-   */
-  onAttachmentsComplete(mailChannel) {
-    if (!this._channelIsCurrent(mailChannel)) {
-      return;
-    }
-    for (const attachment of mailChannel.attachments) {
-      this.handleAttachment(
-        attachment.getProperty("contentType"),
-        attachment.getProperty("url"),
-        attachment.getProperty("displayName"),
-        attachment.getProperty("uri"),
-        attachment.getProperty("notDownloaded")
-      );
-      for (const key of [
-        "X-Mozilla-PartURL",
-        "X-Mozilla-PartSize",
-        "X-Mozilla-PartDownloaded",
-        "Content-Description",
-        "Content-Type",
-        "Content-Encoding",
-      ]) {
-        if (attachment.hasKey(key)) {
-          this.addAttachmentField(key, attachment.getProperty(key));
-        }
-      }
-    }
-  },
-
-  /**
-   * Step 5: The message HTML is complete, but external resources such as may
-   * not have loaded yet. The docShell will handle them – for our purposes,
-   * message loading has finished.
-   */
-  onDOMContentLoaded(event) {
-    // The listener for this event outlives the message load, so it can fire
-    // for a document which isn't the message, or one which has already gone.
-    const { docShell } = event.target.documentGlobal ?? {};
-    if (!docShell?.isTopLevelContentDocShell) {
-      return;
-    }
-
-    const channel = docShell.currentDocumentChannel;
-    if (!this._channelIsCurrent(channel)) {
-      return;
-    }
-    channel.QueryInterface(Ci.nsIMailChannel);
-    currentCharacterSet = channel.mailCharacterSet;
-    channel.openpgpSink = null;
-    channel.smimeSink = null;
-    if (channel.imipItem) {
-      calImipBar.showImipBar(channel.imipItem, channel.imipMethod);
-    }
-    this.onEndAllAttachments();
-
-    // Close any notification we might have about this message.
-    Cc["@mozilla.org/system-alerts-service;1"]
-      .getService(Ci.nsIAlertsService)
-      .closeAlert(gMessageURI);
-
-    window.msgLoading = false;
-    window.msgLoaded = true;
-    window.dispatchEvent(
-      new CustomEvent("MsgLoaded", { detail: gMessage, bubbles: true })
-    );
-    window.dispatchEvent(
-      new CustomEvent("MsgsLoaded", { detail: [gMessage], bubbles: true })
-    );
-
-    if (gFolder) {
-      gMessageNotificationBar.setJunkMsg(gMessage);
-      if (channel.mimeHeaders) {
-        HandleMDNResponse(channel.mimeHeaders);
-      }
-    }
-
-    this.onEndMsgDownload(channel.URI);
-  },
-
   onStartHeaders() {
     // Every time we start to redisplay a message, check the view all headers
     // pref...
@@ -750,7 +559,12 @@ var messageProgressListener = {
       gViewAllHeaders = false;
     }
 
-    document.title = "";
+    if (gExpandedHeaderView.sender) {
+      gExpandedHeaderView.sender.hidden = !Services.prefs.getBoolPref(
+        "mailnews.headers.showSender"
+      );
+    }
+
     gBuiltExpandedView = false;
     gBuildAttachmentsForCurrentMsg = false;
     gMessageNotificationBar.clearMsgNotifications();
@@ -1003,8 +817,28 @@ var messageProgressListener = {
    * corresponds to the end of the streaming process.
    *
    * @param {nsIURI} url
+   * @param {nsIMimeHeaders} mimeHeaders
    */
-  async onEndMsgDownload(url) {
+  async onEndMsgDownload(url, mimeHeaders) {
+    // Close any notification we might have about this message.
+    Cc["@mozilla.org/system-alerts-service;1"]
+      .getService(Ci.nsIAlertsService)
+      .closeAlert(gMessageURI);
+
+    window.msgLoading = false;
+    window.msgLoaded = true;
+    window.dispatchEvent(
+      new CustomEvent("MsgLoaded", { detail: gMessage, bubbles: true })
+    );
+    window.dispatchEvent(
+      new CustomEvent("MsgsLoaded", { detail: [gMessage], bubbles: true })
+    );
+
+    if (gFolder) {
+      gMessageNotificationBar.setJunkMsg(gMessage);
+      HandleMDNResponse(mimeHeaders);
+    }
+
     const browser = getMessagePaneBrowser();
     // Everything here is about the message which just loaded. The message pane
     // can navigate away before or while we do it, and once it has, there's
@@ -1092,86 +926,6 @@ var messageProgressListener = {
 
     // Notify anyone (e.g., extensions) who's interested in when a message is loaded.
     Services.obs.notifyObservers(null, "MsgMsgDisplayed", gMessageURI);
-
-    // Rewrite any anchor elements' href attribute to reflect that the loaded
-    // document is a mailnews url. This will cause docShell to scroll to the
-    // element in the document rather than opening the link externally.
-    for (const linkNode of browser.contentDocument.links) {
-      if (!linkNode.hash) {
-        continue;
-      }
-
-      // We have a ref fragment which may reference a node in this document.
-      // Ensure html in mail anchors work as expected.
-      const anchorId = linkNode.hash.replace("#", "");
-      // Continue if an id (html5) or name attribute value for the ref is not
-      // found in this document.
-      try {
-        if (
-          !linkNode.ownerDocument.querySelector(
-            `#${anchorId},[name='${anchorId}']`
-          )
-        ) {
-          continue;
-        }
-      } catch (ex) {
-        // invalid selector
-        continue;
-      }
-
-      // Then check if the href url matches the document baseURL.
-      if (
-        makeURI(linkNode.href).specIgnoringRef !=
-        makeURI(linkNode.baseURI).specIgnoringRef
-      ) {
-        continue;
-      }
-
-      // Finally, if the document url is a message url, and the anchor href is
-      // http, it needs to be adjusted so docShell finds the node.
-      const messageURI = makeURI(linkNode.ownerDocument.URL);
-      if (
-        messageURI instanceof Ci.nsIMsgMailNewsUrl &&
-        linkNode.href.startsWith("http")
-      ) {
-        linkNode.href = messageURI.specIgnoringRef + linkNode.hash;
-      }
-    }
-
-    if (
-      browser.contentDocument.readyState != "complete" ||
-      browser.contentWindow.location.href == "about:blank"
-    ) {
-      await new Promise(resolve => {
-        browser.contentWindow.addEventListener("load", resolve, {
-          once: true,
-        });
-      });
-      if (!isStillDisplayed()) {
-        return;
-      }
-    }
-
-    // Scale any overflowing images, exclude http content.
-    if (!browser.contentDocument.URL.startsWith("http")) {
-      const adjustImg = img => {
-        img.toggleAttribute("overflowing", img.naturalWidth > img.clientWidth);
-      };
-      for (const img of browser.contentDocument.images) {
-        // No zooming for children of clickable links.
-        if (img.closest("[href]")) {
-          continue;
-        }
-        img.toggleAttribute("shrinktofit", true);
-        if (!img.complete) {
-          img.addEventListener("load", event => adjustImg(event.target), {
-            once: true,
-          });
-        } else {
-          adjustImg(img);
-        }
-      }
-    }
   },
 };
 
@@ -1234,6 +988,37 @@ function OnTagsChange() {
       gMessageHeader.syncLabelsColumnWidths();
     }
   }
+}
+
+/**
+ * Force showing the Sender header if the message was signed by Sender, and
+ * not by someone in From. That way the signer is always visible.
+ *
+ * @param {string[]} signerAddresses - The email addresses of the signer.
+ */
+function showSenderIfSigner(signerAddresses) {
+  const entry = gExpandedHeaderView.sender;
+  if (!entry?.hidden || !("sender" in currentHeaderData)) {
+    // Already shown, or no Sender (or same as From, so no longer present).
+    return;
+  }
+
+  const signers = signerAddresses.map(a => a.toLowerCase());
+  const isSigner = header =>
+    MailServices.headerParser
+      .extractHeaderAddressMailboxes(header.headerValue)
+      .split(",")
+      .some(m => signers.includes(m.trim().toLowerCase()));
+  if (
+    (currentHeaderData.from && isSigner(currentHeaderData.from)) ||
+    !isSigner(currentHeaderData.sender)
+  ) {
+    return;
+  }
+
+  entry.hidden = false;
+  UpdateExpandedMessageHeaders();
+  gMessageHeader.syncLabelsColumnWidths();
 }
 
 /**
@@ -1503,6 +1288,7 @@ function ClearCurrentHeaders() {
   attachmentName.replaceWith(attachmentName.cloneNode(true));
 
   document.getElementById("attachmentList").replaceChildren();
+  document.getElementById("attachmentShowMore").hidden = true;
 }
 
 function ShowMessageHeaderPane() {
@@ -1687,7 +1473,7 @@ function onShowAttachmentItemContextMenu() {
     contextMenu.triggerNode == attachmentInfo ||
     contextMenu.triggerNode.parentNode == attachmentInfo
   ) {
-    selectedAttachments = [attachmentList.getItemAtIndex(0).attachment];
+    selectedAttachments = [currentAttachments[0]];
     if (contextMenu.triggerNode == attachmentName) {
       attachmentName.toggleAttribute("selected", true);
     }
@@ -1885,6 +1671,7 @@ async function displayAttachmentsForExpandedView() {
     attachmentView.collapsed = true;
     attachmentSplitter.collapsed = true;
   } else if (!gBuildAttachmentsForCurrentMsg) {
+    gBuildAttachmentsForCurrentMsg = true;
     attachmentView.collapsed = false;
 
     var attachmentList = document.getElementById("attachmentList");
@@ -1898,17 +1685,16 @@ async function displayAttachmentsForExpandedView() {
 
     toggleAttachmentList(false);
 
-    for (const attachment of currentAttachments) {
-      // Create a new attachment widget
-      var displayName = SanitizeAttachmentDisplayName(attachment);
-      var item = attachmentList.appendItem(attachment, displayName);
-      item.setAttribute("tooltiptext", attachment.name);
-
-      // Get a detached file's size. For link attachments, the user must always
-      // initiate the fetch for privacy reasons.
-      if (attachment.isFileAttachment) {
-        await attachment.isEmpty();
-      }
+    // Get the size of detached files in the first batch. For link attachments,
+    // the user must always initiate the fetch for privacy reasons.
+    const batchSize = Services.prefs.getIntPref(
+      "mailnews.attachments.display.batch_size"
+    );
+    const fileAttachments = currentAttachments
+      .slice(0, batchSize)
+      .filter(attachment => attachment.isFileAttachment);
+    for (const attachment of fileAttachments) {
+      await attachment.isEmpty();
     }
 
     if (
@@ -1946,18 +1732,80 @@ async function displayAttachmentsForExpandedView() {
     // Show the appropriate toolbar button and label based on the number of
     // attachments.
     updateSaveAllAttachmentsButton();
+  }
+}
 
-    gBuildAttachmentsForCurrentMsg = true;
+/**
+ * Append the next batch of attachment items to the attachment list. Only a
+ * limited number of items is built at a time, so that messages with a huge
+ * number of attachments don't create an unbounded DOM.
+ *
+ * @returns {AttachmentInfo[]} The attachments that items were appended for.
+ */
+function appendAttachmentItems() {
+  const attachmentList = document.getElementById("attachmentList");
+  const showMore = document.getElementById("attachmentShowMore");
+  const batchSize = Services.prefs.getIntPref(
+    "mailnews.attachments.display.batch_size"
+  );
+  const externalAttachmentNotFound = document
+    .getElementById("bundle_messenger")
+    .getString("externalAttachmentNotFound");
+  const start = attachmentList.itemCount;
+  const attachments = currentAttachments.slice(start, start + batchSize);
+
+  for (const attachment of attachments) {
+    // Create a new attachment widget
+    const item = attachmentList.appendItem(
+      attachment,
+      SanitizeAttachmentDisplayName(attachment)
+    );
+    item.setAttribute("tooltiptext", attachment.name);
+    updateAttachmentItemExternal(item, externalAttachmentNotFound);
+  }
+
+  const remaining = currentAttachments.length - start - attachments.length;
+  showMore.hidden = remaining <= 0;
+  if (remaining > 0) {
+    document.l10n.setAttributes(showMore, "attachment-view-show-more", {
+      count: Math.min(remaining, batchSize),
+    });
+  }
+  return attachments;
+}
+
+/**
+ * Show the next batch of attachments in the attachment list.
+ */
+async function showMoreAttachmentItems() {
+  const attachmentList = document.getElementById("attachmentList");
+  const showMore = document.getElementById("attachmentShowMore");
+  const hadFocus = document.activeElement == showMore;
+  const start = attachmentList.itemCount;
+  const fileAttachments = appendAttachmentItems().filter(
+    attachment => attachment.isFileAttachment
+  );
+  attachmentList.setOptimumWidth();
+
+  // Don't lose the focus when the button is hidden after the last batch.
+  if (hadFocus && showMore.hidden) {
+    const item = attachmentList.getItemAtIndex(start);
+    attachmentList.selectItem(item);
+    attachmentList.ensureElementIsVisible(item);
+    attachmentList.focus();
+  }
+
+  for (const attachment of fileAttachments) {
+    await attachment.isEmpty();
   }
 }
 
 function displayAttachmentsForExpandedViewExternal() {
   const bundleMessenger = document.getElementById("bundle_messenger");
   const attachmentName = document.getElementById("attachmentName");
-  const attachmentList = document.getElementById("attachmentList");
 
   // Attachment bar single.
-  const firstAttachment = attachmentList.firstElementChild.attachment;
+  const firstAttachment = currentAttachments[0];
   const tooltiptext =
     firstAttachment.isExternalAttachment || firstAttachment.isDeleted
       ? ""
@@ -2001,40 +1849,49 @@ function displayAttachmentsForExpandedViewExternal() {
   if (firstAttachment.isDeleted) {
     attachmentName.classList.add("notfound");
   }
+}
 
-  // Expanded attachment list.
-  for (const attachmentitem of attachmentList.children) {
-    const attachment = attachmentitem.attachment;
-    if (attachment.isDeleted) {
+/**
+ * Update an attachment item for deleted and external attachments.
+ *
+ * @param {MozRichlistitem} attachmentitem - The attachment item to update.
+ * @param {string} externalAttachmentNotFound - Tooltip for an external
+ *   attachment whose file is missing.
+ */
+function updateAttachmentItemExternal(
+  attachmentitem,
+  externalAttachmentNotFound
+) {
+  const attachment = attachmentitem.attachment;
+  if (attachment.isDeleted) {
+    attachmentitem.classList.add("notfound");
+  }
+
+  if (attachment.isExternalAttachment) {
+    attachmentitem.setAttribute("tooltiptext", "");
+    attachmentitem.addEventListener("mouseover", () =>
+      top.MsgStatusFeedback.setOverLink(attachment.displayUrl)
+    );
+    attachmentitem.addEventListener("mouseout", () =>
+      top.MsgStatusFeedback.setOverLink("")
+    );
+    attachmentitem.addEventListener("focus", () =>
+      top.MsgStatusFeedback.setOverLink(attachment.displayUrl)
+    );
+    attachmentitem.addEventListener("blur", () =>
+      top.MsgStatusFeedback.setOverLink("")
+    );
+
+    attachmentitem
+      .querySelector(".attachmentcell-name")
+      .classList.add("text-link");
+    attachmentitem
+      .querySelector(".attachmentcell-extension")
+      .classList.add("text-link");
+
+    if (!attachment.hasFile) {
+      attachmentitem.setAttribute("tooltiptext", externalAttachmentNotFound);
       attachmentitem.classList.add("notfound");
-    }
-
-    if (attachment.isExternalAttachment) {
-      attachmentitem.setAttribute("tooltiptext", "");
-      attachmentitem.addEventListener("mouseover", () =>
-        top.MsgStatusFeedback.setOverLink(attachment.displayUrl)
-      );
-      attachmentitem.addEventListener("mouseout", () =>
-        top.MsgStatusFeedback.setOverLink("")
-      );
-      attachmentitem.addEventListener("focus", () =>
-        top.MsgStatusFeedback.setOverLink(attachment.displayUrl)
-      );
-      attachmentitem.addEventListener("blur", () =>
-        top.MsgStatusFeedback.setOverLink("")
-      );
-
-      attachmentitem
-        .querySelector(".attachmentcell-name")
-        .classList.add("text-link");
-      attachmentitem
-        .querySelector(".attachmentcell-extension")
-        .classList.add("text-link");
-
-      if (!attachment.hasFile) {
-        attachmentitem.setAttribute("tooltiptext", externalAttachmentNotFound);
-        attachmentitem.classList.add("notfound");
-      }
     }
   }
 }
@@ -2070,12 +1927,10 @@ function updateSaveAllAttachmentsButton() {
  * Update the attachments display info after a particular attachment's
  * existence has been verified.
  *
- * Note: this function must not modify `currentAttachments[index]`. The `index`
- * returned by `attachmentList.getIndexOfItem()` is an index into the DOM
- * attachment list, not into the `currentAttachments` array. The two are rebuilt
- * asynchronously and may transiently be out of sync, so indexing
- * `currentAttachments` by it is unsafe (it can point past the end and throw).
- * Instead, operate on `attachmentInfo` only.
+ * Note: don't index `currentAttachments` by a position in the attachment list.
+ * The two are rebuilt asynchronously and may transiently be out of sync, and
+ * the list only has items for the batches shown so far. Instead, operate on
+ * `attachmentInfo` only.
  *
  * @param {AttachmentInfo} attachmentInfo
  * @param {boolean} isFetching
@@ -2087,16 +1942,18 @@ function updateAttachmentsDisplay(attachmentInfo, isFetching) {
     const attachmentName = document.getElementById("attachmentName");
     const attachmentSize = document.getElementById("attachmentSize");
     const attachmentItem = attachmentList.findItemForAttachment(attachmentInfo);
-    const index = attachmentList.getIndexOfItem(attachmentItem);
 
     if (isFetching) {
       // Set elements busy to show the user this is potentially a long network
-      // fetch for the link attachment.
-      attachmentList.setAttachmentLoaded(attachmentItem, false);
+      // fetch for the link attachment. Attachments past the shown batches
+      // have no item yet.
+      if (attachmentItem) {
+        attachmentList.setAttachmentLoaded(attachmentItem, false);
+      }
       return;
     }
 
-    if (attachmentInfo.message != gMessage) {
+    if (!attachmentInfo.message.equals(gMessage)) {
       // The user changed messages while fetching, reset the bar and exit;
       // the listitems are torn down/rebuilt on each message load.
       attachmentIcon.setAttribute(
@@ -2106,40 +1963,38 @@ function updateAttachmentsDisplay(attachmentInfo, isFetching) {
       return;
     }
 
-    if (index == -1) {
-      // The user changed messages while fetching, then came back to the same
-      // message. The reset of busy state has already happened and anyway the
-      // item has already been torn down so the index will be invalid; exit.
-      return;
-    }
-
     const tooltiptextExternalNotFound = attachmentName.getAttribute(
       "tooltiptextexternalnotfound"
     );
 
-    let sizeStr;
-    const bundle = document.getElementById("bundle_messenger");
-    if (attachmentInfo.size < 1) {
-      sizeStr = bundle.getString("attachmentSizeUnknown");
-    } else {
-      sizeStr = MailUtils.formatFileSize(attachmentInfo.size);
-    }
+    // Attachments past the shown batches, or all of them while the list is
+    // collapsed, have no item yet, but the attachment bar must still be
+    // updated.
+    if (attachmentItem) {
+      let sizeStr;
+      const bundle = document.getElementById("bundle_messenger");
+      if (attachmentInfo.size < 1) {
+        sizeStr = bundle.getString("attachmentSizeUnknown");
+      } else {
+        sizeStr = MailUtils.formatFileSize(attachmentInfo.size);
+      }
 
-    // The attachment listitem.
-    attachmentList.setAttachmentLoaded(attachmentItem, true);
-    attachmentList.setAttachmentSize(
-      attachmentItem,
-      attachmentInfo.hasFile ? sizeStr : ""
-    );
+      // The attachment listitem.
+      attachmentList.setAttachmentLoaded(attachmentItem, true);
+      attachmentList.setAttachmentSize(
+        attachmentItem,
+        attachmentInfo.hasFile ? sizeStr : ""
+      );
 
-    // FIXME: The UI logic for this should be moved to the attachment list or
-    // item itself.
-    if (attachmentInfo.hasFile) {
-      attachmentItem.removeAttribute("tooltiptext");
-      attachmentItem.classList.remove("notfound");
-    } else {
-      attachmentItem.setAttribute("tooltiptext", tooltiptextExternalNotFound);
-      attachmentItem.classList.add("notfound");
+      // FIXME: The UI logic for this should be moved to the attachment list or
+      // item itself.
+      if (attachmentInfo.hasFile) {
+        attachmentItem.removeAttribute("tooltiptext");
+        attachmentItem.classList.remove("notfound");
+      } else {
+        attachmentItem.setAttribute("tooltiptext", tooltiptextExternalNotFound);
+        attachmentItem.classList.add("notfound");
+      }
     }
 
     // The attachmentbar.
@@ -2153,7 +2008,7 @@ function updateAttachmentsDisplay(attachmentInfo, isFetching) {
     }
 
     // If it's the first one (and there's only one).
-    if (index == 0) {
+    if (attachmentInfo == currentAttachments[0]) {
       if (attachmentInfo.hasFile) {
         attachmentName.removeAttribute("tooltiptext");
         attachmentName.classList.remove("notfound");
@@ -2163,9 +2018,11 @@ function updateAttachmentsDisplay(attachmentInfo, isFetching) {
       }
     }
 
-    // Reset widths since size may have changed; ensure no false cropping of
-    // the attachment item name.
-    attachmentList.setOptimumWidth();
+    if (attachmentItem) {
+      // Reset widths since size may have changed; ensure no false cropping of
+      // the attachment item name.
+      attachmentList.scheduleOptimumWidth();
+    }
   }
 }
 
@@ -2247,6 +2104,11 @@ function toggleAttachmentList(expanded, updateFocus) {
       attachmentSplitter.collapsed = false;
     }
 
+    // The items are only built once the list is first expanded, and all
+    // attachments of the message are known.
+    if (gBuildAttachmentsForCurrentMsg && attachmentList.itemCount == 0) {
+      appendAttachmentItems();
+    }
     attachmentList.setOptimumWidth();
 
     // Calculate the preferred height (the height that would allow us to fit
@@ -2466,7 +2328,7 @@ function HandleMultipleAttachments(attachments, action) {
       if (attachments.length == 1) {
         attachments[0].deleteFromMessage();
       } else {
-        AttachmentInfo.deleteAttachments(gMessage, attachments, false);
+        AttachmentInfo.deleteAttachments(gMessage, attachments, true);
       }
       return;
     case "open": {
@@ -2506,7 +2368,7 @@ function HandleMultipleAttachments(attachments, action) {
     case "copyUrl":
       // Copy external url(s) to clipboard. The menuitem is hidden unless all
       // selected attachments are external (http link or detached file).
-      navigator.clipboard.writeText(
+      gClipboardHelper.copyString(
         attachments.map(a => a.displayUrl).join("\n")
       );
       return;
@@ -2528,7 +2390,7 @@ function HandleMultipleAttachments(attachments, action) {
  */
 async function saveLinkAttachmentsToFile(aAttachmentInfoArray) {
   for (const attachment of aAttachmentInfoArray) {
-    if (!attachment.hasFile || attachment.message != gMessage) {
+    if (!attachment.hasFile || !attachment.message.equals(gMessage)) {
       continue;
     }
 
@@ -2579,8 +2441,7 @@ const attachmentListDNDObserver = {
 
 const attachmentNameDNDObserver = {
   onDragStart(event) {
-    const attachmentList = document.getElementById("attachmentList");
-    const attachment = attachmentList.getItemAtIndex(0).attachment;
+    const attachment = currentAttachments[0];
     if (attachment.hasFile) {
       DragUtils.setupAttachmentDataTransfer(event, [attachment]);
     }
@@ -2757,34 +2618,45 @@ const gHeaderCustomize = {
    * @type {XULElement}
    */
   customizePanel: null,
-  /**
-   * The object storing all saved customization options.
-   *
-   * NOTE: Any keys added to this object should also be added to the telemetry
-   * scalar tb.ui.configuration.message_header.
-   *
-   * @type {object}
-   * @property {boolean} showAvatar - If the profile picture of the sender
-   *   should be shown.
-   * @property {boolean} showBigAvatar - If a big profile picture of the sender
-   *   should be shown.
-   * @property {boolean} showFullAddress - If the sender should always be
-   *   shown with the full name and email address.
-   * @property {boolean} hideLabels - If the labels column should be hidden.
-   * @property {boolean} subjectLarge - If the font size of the subject line
-   *   should be increased.
-   * @property {string} buttonStyle - The style in which the buttons should be
-   *   rendered:
-   *   - "default" = icons+text
-   *   - "only-icons" = only icons
-   *   - "only-text" = only text
-   */
   customizeData: {
+    /**
+     * If the profile picture of the sender should be shown.
+     *
+     * @type {boolean}
+     */
     showAvatar: true,
+    /**
+     * If a big profile picture of the sender should be shown.
+     *
+     * @type {boolean}
+     */
     showBigAvatar: false,
+    /**
+     * If the sender should always be shown with the full name and email address.
+     *
+     * @type {boolean}
+     */
     showFullAddress: true,
+    /**
+     * If the labels column should be hidden.
+     *
+     * @type {boolean}
+     */
     hideLabels: true,
+    /**
+     * If the font size of the subject line should be increased.
+     *
+     * @type {boolean}
+     */
     subjectLarge: true,
+    /**
+     * The style in which the buttons should be rendered:
+     * - "default" = icons+text
+     * - "only-icons" = only icons
+     * - "only-text" = only text
+     *
+     * @type {"default"|"only-icons"|"only-text"}
+     */
     buttonStyle: "default",
   },
 
@@ -3137,9 +3009,9 @@ const gMessageHeader = {
   },
 
   openNewsgroupPopup(event, element) {
-    document
-      .getElementById("newsgroupPlaceHolder")
-      .setAttribute("label", element.textContent);
+    const placeholder = document.getElementById("newsgroupPlaceHolder");
+    placeholder.setAttribute("label", element.textContent);
+    placeholder.setAttribute("accesskey", element.textContent.slice(0, 1));
 
     const subscribed = this.newsgroupServer?.containsNewsgroup(
       element.textContent
@@ -3323,7 +3195,7 @@ const gMessageHeader = {
     } else {
       address = withName ? recipient.fullAddress : recipient.emailAddress;
     }
-    navigator.clipboard.writeText(address);
+    gClipboardHelper.copyString(address);
   },
 
   copyNewsgroupURL(event) {
@@ -3334,7 +3206,7 @@ const gMessageHeader = {
     )
       ? this.newsgroupServer
       : null;
-    navigator.clipboard.writeText(
+    gClipboardHelper.copyString(
       MailUtils.constructNewsUriSpec(newsgroup, server)
     );
   },
@@ -3371,7 +3243,7 @@ const gMessageHeader = {
 
     // If the user actively highlighted something, honor their exact selection.
     if (!window.getSelection().isCollapsed) {
-      navigator.clipboard.writeText(window.getSelection().toString());
+      gClipboardHelper.copyString(window.getSelection().toString());
       return;
     }
 
@@ -3390,7 +3262,7 @@ const gMessageHeader = {
       textToCopy = target.textContent;
     }
 
-    navigator.clipboard.writeText(textToCopy.trim());
+    gClipboardHelper.copyString(textToCopy.trim());
   },
 
   /**
@@ -3478,14 +3350,12 @@ const gMessageHeader = {
   },
 
   copyMessageId(event) {
-    navigator.clipboard.writeText(
-      event.currentTarget.parentNode.headerField.id
-    );
+    gClipboardHelper.copyString(event.currentTarget.parentNode.headerField.id);
   },
 
   copyWebsiteUrl(event) {
     const element = event.currentTarget.parentNode.headerField;
-    navigator.clipboard.writeText(
+    gClipboardHelper.copyString(
       element.matches("a") ? element.href : element.url
     );
   },
@@ -3775,7 +3645,7 @@ function convertToEventOrTask(isTask = false) {
  * Put the 'mid:' URI of the message on the clipboard.
  */
 function copyMessageLink() {
-  navigator.clipboard.writeText(
+  gClipboardHelper.copyString(
     MailUtils.constructMidUriSpec(gMessage.messageId)
   );
 }
@@ -3784,7 +3654,7 @@ function copyMessageLink() {
  * Put the 'news:' URI of the message on the clipboard.
  */
 function copyNewsLink() {
-  navigator.clipboard.writeText(
+  gClipboardHelper.copyString(
     MailUtils.constructNewsUriSpec(
       gMessage?.messageId,
       gMessage?.folder?.server
@@ -4153,7 +4023,11 @@ var gMessageNotificationBar = {
       return;
     }
 
-    if (gFolder.isSpecialFolder(Ci.nsMsgFolderFlags.Drafts, true)) {
+    if (
+      gFolder.getNearestFlags(
+        Ci.nsMsgFolderFlags.Drafts | Ci.nsMsgFolderFlags.Templates
+      ) & Ci.nsMsgFolderFlags.Drafts
+    ) {
       const draftMsgNote = this.stringBundle.getString("draftMessageMsg");
 
       const buttons = [
@@ -4206,20 +4080,19 @@ function onRemoteContentOptionsShowing(event) {
   const popup = event.target;
   const origins = popup.value ? popup.value.split(" ") : [];
   const count = origins.length;
-  const mailURIBase = "chrome://messenger/content/email=";
+  const mailURIBase = RemoteContentUtils.MAIL_URI_BASE;
   const address = MailServices.headerParser.parseEncodedHeader(
     gMessage.author
   )[0]?.email;
   let senderDomain;
+  let senderOrigin;
   let domainOrigin;
   if (address) {
-    const mailPrincipal = Services.scriptSecurityManager.createContentPrincipal(
-      Services.io.newURI(
-        mailURIBase + RemoteContentUtils.normalizeSenderAddress(address)
-      ),
+    senderOrigin = Services.scriptSecurityManager.createContentPrincipal(
+      RemoteContentUtils.senderPermissionURI(address),
       {}
-    );
-    origins.push(mailPrincipal.origin);
+    ).origin;
+    origins.push(senderOrigin);
 
     try {
       const atIndex = address.lastIndexOf("@");
@@ -4227,7 +4100,7 @@ function onRemoteContentOptionsShowing(event) {
         atIndex > 0 ? address.slice(atIndex + 1) : ""
       );
       domainOrigin = Services.scriptSecurityManager.createContentPrincipal(
-        Services.io.newURI(`${mailURIBase}@${senderDomain}`),
+        RemoteContentUtils.senderPermissionURI(`@${senderDomain}`),
         {}
       ).origin;
       origins.push(domainOrigin);
@@ -4251,9 +4124,9 @@ function onRemoteContentOptionsShowing(event) {
           domain: senderDomain,
         }
       );
-    } else if (origin.startsWith(mailURIBase)) {
+    } else if (origin == senderOrigin) {
       document.l10n.setAttributes(menuitem, "allow-remote-content-sender", {
-        email: origin.slice(mailURIBase.length),
+        email: RemoteContentUtils.normalizeSenderAddress(address),
       });
     } else {
       let labelId = "allow-remote-content-resource";
@@ -4314,7 +4187,7 @@ function allowRemoteContentForURI(aUriSpec, aReload = true) {
 function allowRemoteContentForAll(aListNode) {
   const uriNodes = aListNode.querySelectorAll(".allow-remote-uri");
   for (const uriNode of uriNodes) {
-    if (!uriNode.value.startsWith("chrome://messenger/content/email=")) {
+    if (!uriNode.value.startsWith(RemoteContentUtils.MAIL_URI_BASE)) {
       allowRemoteContentForURI(uriNode.value, false);
     }
   }

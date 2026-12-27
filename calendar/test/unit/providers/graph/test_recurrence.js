@@ -110,6 +110,7 @@ function weeklySeries() {
     berlin("2039-01-03", "09:00"),
     berlin("2039-01-03", "09:30"),
     [],
+    undefined,
     {
       type: "seriesMaster",
       recurrence: {
@@ -133,6 +134,7 @@ function weeklySeries() {
           berlin("2039-01-12", "14:00"),
           berlin("2039-01-12", "14:30"),
           [],
+          undefined,
           { location: "Room 3", originalStart: "2039-01-12T08:00:00Z" }
         ),
       ],
@@ -215,6 +217,7 @@ add_task(async function testRelativeMonthlySeries() {
         berlin("2039-01-28", "16:00"),
         berlin("2039-01-28", "17:00"),
         [],
+        undefined,
         {
           type: "seriesMaster",
           recurrence: {
@@ -237,6 +240,7 @@ add_task(async function testRelativeMonthlySeries() {
         berlin("2039-02-01", "08:00"),
         berlin("2039-02-01", "08:15"),
         [],
+        undefined,
         {
           type: "seriesMaster",
           recurrence: {
@@ -285,6 +289,7 @@ add_task(async function testYearlyAllDaySeries() {
         berlin("2039-03-14", "00:00"),
         berlin("2039-03-15", "00:00"),
         [],
+        undefined,
         {
           isAllDay: true,
           type: "seriesMaster",
@@ -301,6 +306,7 @@ add_task(async function testYearlyAllDaySeries() {
               berlin("2041-03-16", "00:00"),
               berlin("2041-03-17", "00:00"),
               [],
+              undefined,
               { isAllDay: true, originalStart: "2041-03-13T23:00:00Z" }
             ),
           ],

@@ -22,10 +22,6 @@
 #  include "morkEnv.h"
 #endif
 
-#ifndef _MORKHANDLE_
-#  include "morkHandle.h"
-#endif
-
 /*3456789_123456789_123456789_123456789_123456789_123456789_123456789_12345678*/
 
 /* ===== ===== ===== ===== morkUsage ===== ===== ===== ===== */
@@ -45,10 +41,6 @@ const morkUsage& morkUsage::kMember = morkUsage_gMember;
 MOZ_RUNINIT static morkUsage
     morkUsage_gGlobal;  // ensure EnsureReadyStaticUsage()
 const morkUsage& morkUsage::kGlobal = morkUsage_gGlobal;
-
-MOZ_RUNINIT static morkUsage
-    morkUsage_gPool;  // ensure EnsureReadyStaticUsage()
-const morkUsage& morkUsage::kPool = morkUsage_gPool;
 
 MOZ_RUNINIT static morkUsage
     morkUsage_gNone;  // ensure EnsureReadyStaticUsage()
@@ -78,51 +70,8 @@ void morkUsage::EnsureReadyStaticUsage() {
     morkUsage_gStack.InitUsage(morkUsage_kStack);
     morkUsage_gMember.InitUsage(morkUsage_kMember);
     morkUsage_gGlobal.InitUsage(morkUsage_kGlobal);
-    morkUsage_gPool.InitUsage(morkUsage_kPool);
     morkUsage_gNone.InitUsage(morkUsage_kNone);
   }
-}
-
-/*static*/
-const morkUsage& morkUsage::GetHeap()  // kHeap safe at static init time
-{
-  EnsureReadyStaticUsage();
-  return morkUsage_gHeap;
-}
-
-/*static*/
-const morkUsage& morkUsage::GetStack()  // kStack safe at static init time
-{
-  EnsureReadyStaticUsage();
-  return morkUsage_gStack;
-}
-
-/*static*/
-const morkUsage& morkUsage::GetMember()  // kMember safe at static init time
-{
-  EnsureReadyStaticUsage();
-  return morkUsage_gMember;
-}
-
-/*static*/
-const morkUsage& morkUsage::GetGlobal()  // kGlobal safe at static init time
-{
-  EnsureReadyStaticUsage();
-  return morkUsage_gGlobal;
-}
-
-/*static*/
-const morkUsage& morkUsage::GetPool()  // kPool safe at static init time
-{
-  EnsureReadyStaticUsage();
-  return morkUsage_gPool;
-}
-
-/*static*/
-const morkUsage& morkUsage::GetNone()  // kNone safe at static init time
-{
-  EnsureReadyStaticUsage();
-  return morkUsage_gNone;
 }
 
 morkUsage::morkUsage() {
@@ -150,23 +99,9 @@ morkUsage::morkUsage(mork_usage code) : mUsage_Code(code) {
 
 /*public non-poly*/ void morkNode::ZapOld(morkEnv* ev, nsIMdbHeap* ioHeap) {
   if (this->IsNode()) {
-    mork_usage usage = mNode_Usage;  // mNode_Usage before ~morkNode
-    this->morkNode::~morkNode();     // first call polymorphic destructor
-    if (ioHeap)                      // was this node heap allocated?
+    this->morkNode::~morkNode();  // first call polymorphic destructor
+    if (ioHeap)                   // was this node heap allocated?
       ioHeap->Free(ev->AsMdbEnv(), this);
-    else if (usage == morkUsage_kPool)  // mNode_Usage before ~morkNode
-    {
-      morkHandle* h = (morkHandle*)this;
-      if (h->IsHandle() && h->GoodHandleTag()) {
-        if (h->mHandle_Face) {
-          if (ev->mEnv_HandlePool)
-            ev->mEnv_HandlePool->ZapHandle(ev, h->mHandle_Face);
-          else if (h->mHandle_Env && h->mHandle_Env->mEnv_HandlePool)
-            h->mHandle_Env->mEnv_HandlePool->ZapHandle(ev, h->mHandle_Face);
-        } else
-          ev->NilPointerError();
-      }
-    }
   } else
     this->NonNodeError(ev);
 }
@@ -179,27 +114,6 @@ morkUsage::morkUsage(mork_usage code) : mUsage_Code(code) {
     this->CloseNode(ev);
     this->MarkShut();
   }
-}
-NS_IMETHODIMP
-morkNode::CloseMdbObject(nsIMdbEnv* mev) {
-  return morkNode::CloseMdbObject((morkEnv*)mev);
-}
-
-nsresult morkNode::CloseMdbObject(morkEnv* ev) {
-  // if only one ref, Handle_CutStrongRef will clean up better.
-  if (mNode_Uses == 1)
-    // XXX Casting mork_uses to nsresult
-    return static_cast<nsresult>(CutStrongRef(ev));
-
-  nsresult outErr = NS_OK;
-
-  if (IsNode() && IsOpenNode()) {
-    if (ev) {
-      CloseMorkNode(ev);
-      outErr = ev->AsErr();
-    }
-  }
-  return outErr;
 }
 
 /*public virtual*/
@@ -298,12 +212,6 @@ morkNode::morkNode(morkEnv* ev, const morkUsage& inUsage, nsIMdbHeap* ioHeap)
     morkEnv* ev) const  // mNode_Refs overflow
 {
   ev->NewWarning("mNode_Refs overflow");
-}
-
-/*protected non-poly*/ void morkNode::UsesOverflowWarning(
-    morkEnv* ev) const  // mNode_Uses overflow
-{
-  ev->NewWarning("mNode_Uses overflow");
 }
 
 /*protected non-poly*/ void morkNode::RefsUnderflowWarning(
@@ -500,56 +408,6 @@ nsIMdbHeap_SlotStrongHeap(nsIMdbHeap* self, morkEnv* ev, nsIMdbHeap** ioSlot)
     this->NonNodeError(ev);
 
   return outRefs;
-}
-
-static const char morkNode_kBroken[] = "broken";
-
-/*public non-poly*/ const char* morkNode::GetNodeAccessAsString()
-    const  // e.g. "open", "shut", etc.
-{
-  const char* outString = morkNode_kBroken;
-  switch (mNode_Access) {
-    case morkAccess_kOpen:
-      outString = "open";
-      break;
-    case morkAccess_kClosing:
-      outString = "closing";
-      break;
-    case morkAccess_kShut:
-      outString = "shut";
-      break;
-    case morkAccess_kDead:
-      outString = "dead";
-      break;
-  }
-  return outString;
-}
-
-/*public non-poly*/ const char* morkNode::GetNodeUsageAsString()
-    const  // e.g. "heap", "stack", etc.
-{
-  const char* outString = morkNode_kBroken;
-  switch (mNode_Usage) {
-    case morkUsage_kHeap:
-      outString = "heap";
-      break;
-    case morkUsage_kStack:
-      outString = "stack";
-      break;
-    case morkUsage_kMember:
-      outString = "member";
-      break;
-    case morkUsage_kGlobal:
-      outString = "global";
-      break;
-    case morkUsage_kPool:
-      outString = "pool";
-      break;
-    case morkUsage_kNone:
-      outString = "none";
-      break;
-  }
-  return outString;
 }
 
 // 456789_123456789_123456789_123456789_123456789_123456789_123456789_123456789

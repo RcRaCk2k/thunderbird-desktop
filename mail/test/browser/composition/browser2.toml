@@ -49,6 +49,7 @@ support-files = [
   "data/**",
   "../openpgp/data/**",
   "html/linkpreview.html",
+  "html/linkpreview-nntp.html",
 ]
 
 # Tests in this folder are split across multiple manifests. When adding a test,
@@ -61,6 +62,8 @@ run-if = [
   "os != 'mac'"
 ]
 reason = "See bug 1413851."
+
+["browser_discardAutosave.js"]
 
 ["browser_drafts.js"]
 

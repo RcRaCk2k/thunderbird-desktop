@@ -54,34 +54,10 @@ add_task(async () => {
 });
 
 add_task(async () => {
-  await testCheckboxes(
-    "paneGeneral",
-    "scrollingGroup",
-    {
-      checkboxID: "useAutoScroll",
-      pref: "general.autoScroll",
-    },
-    {
-      checkboxID: "useSmoothScrolling",
-      pref: "general.smoothScroll",
-    }
-  );
-});
-
-add_task(async () => {
-  await testCheckboxes(
-    "paneGeneral",
-    "enableGloda",
-    {
-      checkboxID: "enableGloda",
-      pref: "mailnews.database.global.indexer.enabled",
-    },
-    {
-      checkboxID: "allowHWAccel",
-      pref: "layers.acceleration.disabled",
-      prefValues: [true, false],
-    }
-  );
+  await testCheckboxes("paneGeneral", "enableGloda", {
+    checkboxID: "enableGloda",
+    pref: "mailnews.database.global.indexer.enabled",
+  });
 });
 
 add_task(async () => {
@@ -125,14 +101,6 @@ add_task(async () => {
     {
       checkboxID: "showCondensedAddresses",
       pref: "mail.showCondensedAddresses",
-    },
-    {
-      checkboxID: "darkReader",
-      pref: "mail.dark-reader.enabled",
-    },
-    {
-      checkboxID: "darkReaderToggle",
-      pref: "mail.dark-reader.show-toggle",
     }
   );
 });

@@ -51,41 +51,16 @@ class morkObject : public morkBead, public nsIMdbObject {
   // mork_color      mBead_Color;   // ID for this bead
 
  public:  // state is public because the entire Mork system is private
-  morkHandle* mObject_Handle;  // weak ref to handle for this object
-
   morkEnv* mMorkEnv;  // weak ref to environment this object created in.
 
   // { ===== begin morkNode interface =====
  public:
   virtual void CloseMorkNode(
       morkEnv* ev) override;  // CloseObject() only if open
-#ifdef MORK_DEBUG_HEAP_STATS
-  void operator delete(void* ioAddress, size_t size) {
-    mork_u4* array = (mork_u4*)ioAddress;
-    array -= 3;
-    orkinHeap* heap = (orkinHeap*)*array;
-    if (heap) heap->Free(nullptr, ioAddress);
-  }
-#endif
 
   NS_DECL_ISUPPORTS
 
-  // { ----- begin attribute methods -----
-  NS_IMETHOD IsFrozenMdbObject(nsIMdbEnv* ev, mdb_bool* outIsReadonly) override;
-  // same as nsIMdbPort::GetIsPortReadonly() when this object is inside a port.
-  // } ----- end attribute methods -----
-
-  // { ----- begin factory methods -----
-  NS_IMETHOD GetMdbFactory(nsIMdbEnv* ev, nsIMdbFactory** acqFactory) override;
-  // } ----- end factory methods -----
-
   // { ----- begin ref counting for well-behaved cyclic graphs -----
-  NS_IMETHOD GetWeakRefCount(nsIMdbEnv* ev,  // weak refs
-                             mdb_count* outCount) override;
-  NS_IMETHOD GetStrongRefCount(nsIMdbEnv* ev,  // strong refs
-                               mdb_count* outCount) override;
-
-  NS_IMETHOD AddWeakRef(nsIMdbEnv* ev) override;
 #ifndef _MSC_VER
   // The first declaration of AddStrongRef is to suppress
   // -Werror,-Woverloaded-virtual.
@@ -100,10 +75,6 @@ class morkObject : public morkBead, public nsIMdbObject {
   NS_IMETHOD_(mork_uses) CutStrongRef(morkEnv* ev) override;
 #endif
   NS_IMETHOD CutStrongRef(nsIMdbEnv* ev) override;
-
-  NS_IMETHOD CloseMdbObject(
-      nsIMdbEnv* ev) override;  // called at strong refs zero
-  NS_IMETHOD IsOpenMdbObject(nsIMdbEnv* ev, mdb_bool* outOpen) override;
   // } ----- end ref counting -----
 
  protected:  // special case construction of first env without preceding env
@@ -113,27 +84,15 @@ class morkObject : public morkBead, public nsIMdbObject {
 
  public:  // morkEnv construction & destruction
   morkObject(morkEnv* ev, const morkUsage& inUsage, nsIMdbHeap* ioHeap,
-             mork_color inBeadColor,
-             morkHandle* ioHandle);  // ioHandle can be nil
-  void CloseObject(morkEnv* ev);     // called by CloseMorkNode();
+             mork_color inBeadColor);
+  void CloseObject(morkEnv* ev);  // called by CloseMorkNode();
 
  private:  // copying is not allowed
   morkObject(const morkObject& other);
   morkObject& operator=(const morkObject& other);
-
- public:  // dynamic type identification
-  mork_bool IsObject() const {
-    return IsNode() && mNode_Derived == morkDerived_kObject;
-  }
   // } ===== end morkNode methods =====
 
-  // void NewNilHandleError(morkEnv* ev); // mObject_Handle is nil
-
  public:  // typesafe refcounting inlines calling inherited morkNode methods
-  static void SlotWeakObject(morkObject* me, morkEnv* ev, morkObject** ioSlot) {
-    morkNode::SlotWeakNode((morkNode*)me, ev, (morkNode**)ioSlot);
-  }
-
   static void SlotStrongObject(morkObject* me, morkEnv* ev,
                                morkObject** ioSlot) {
     morkNode::SlotStrongNode((morkNode*)me, ev, (morkNode**)ioSlot);

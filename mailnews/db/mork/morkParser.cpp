@@ -64,7 +64,6 @@
 /*public virtual*/
 morkParser::~morkParser()  // assert CloseParser() executed earlier
 {
-  MORK_ASSERT(mParser_Heap == 0);
   MORK_ASSERT(mParser_Stream == 0);
 }
 
@@ -73,69 +72,29 @@ morkParser::morkParser(morkEnv* ev, const morkUsage& inUsage,
                        nsIMdbHeap* ioHeap, morkStream* ioStream,
                        mdb_count inBytesPerParseSegment, nsIMdbHeap* ioSlotHeap)
     : morkNode(ev, inUsage, ioHeap),
-      mParser_Heap(0),
       mParser_Stream(0),
-      mParser_MoreGranularity(inBytesPerParseSegment),
-      mParser_State(morkParser_kStartState)
-
-      ,
-      mParser_GroupContentStartPos(0)
-
-      ,
+      mParser_State(morkParser_kStartState),
       mParser_TableMid(),
       mParser_RowMid(),
-      mParser_CellMid()
-
-      ,
+      mParser_CellMid(),
       mParser_InPort(morkBool_kFalse),
       mParser_InDict(morkBool_kFalse),
       mParser_InCell(morkBool_kFalse),
-      mParser_InMeta(morkBool_kFalse)
-
-      ,
+      mParser_InMeta(morkBool_kFalse),
       mParser_InPortRow(morkBool_kFalse),
       mParser_InRow(morkBool_kFalse),
       mParser_InTable(morkBool_kFalse),
-      mParser_InGroup(morkBool_kFalse)
-
-      ,
-      mParser_AtomChange(morkChange_kNil),
-      mParser_CellChange(morkChange_kNil),
-      mParser_RowChange(morkChange_kNil),
-      mParser_TableChange(morkChange_kNil)
-
-      ,
-      mParser_Change(morkChange_kNil),
+      mParser_InGroup(morkBool_kFalse),
       mParser_IsBroken(morkBool_kFalse),
       mParser_IsDone(morkBool_kFalse),
-      mParser_DoMore(morkBool_kTrue)
-
-      ,
-      mParser_Mid()
-
-      ,
-      mParser_ScopeCoil(ev, ioSlotHeap),
+      mParser_Mid(),
       mParser_ValueCoil(ev, ioSlotHeap),
       mParser_ColumnCoil(ev, ioSlotHeap),
-      mParser_StringCoil(ev, ioSlotHeap)
-
-      ,
-      mParser_ScopeSpool(ev, &mParser_ScopeCoil),
       mParser_ValueSpool(ev, &mParser_ValueCoil),
-      mParser_ColumnSpool(ev, &mParser_ColumnCoil),
-      mParser_StringSpool(ev, &mParser_StringCoil)
-
-      ,
-      mParser_MidYarn(ev, morkUsage(morkUsage_kMember), ioSlotHeap) {
-  if (inBytesPerParseSegment < morkParser_kMinGranularity)
-    inBytesPerParseSegment = morkParser_kMinGranularity;
-  else if (inBytesPerParseSegment > morkParser_kMaxGranularity)
-    inBytesPerParseSegment = morkParser_kMaxGranularity;
-
-  mParser_MoreGranularity = inBytesPerParseSegment;
+      mParser_ColumnSpool(ev, &mParser_ColumnCoil) {
+  MORK_USED_1(inBytesPerParseSegment);
 
   if (ioSlotHeap && ioStream) {
-    nsIMdbHeap_SlotStrongHeap(ioSlotHeap, ev, &mParser_Heap);
     morkStream::SlotStrongStream(ioStream, ev, &mParser_Stream);
 
     if (ev->Good()) {
@@ -151,11 +110,8 @@ morkParser::morkParser(morkEnv* ev, const morkUsage& inUsage,
 {
   if (this->IsNode()) {
     if (!this->IsShutNode()) {
-      mParser_ScopeCoil.CloseCoil(ev);
       mParser_ValueCoil.CloseCoil(ev);
       mParser_ColumnCoil.CloseCoil(ev);
-      mParser_StringCoil.CloseCoil(ev);
-      nsIMdbHeap_SlotStrongHeap((nsIMdbHeap*)0, ev, &mParser_Heap);
       morkStream::SlotStrongStream((morkStream*)0, ev, &mParser_Stream);
       this->MarkShut();
     }
@@ -207,7 +163,6 @@ morkParser::morkParser(morkEnv* ev, const morkUsage& inUsage,
   mParser_TableSpan.ClearSpan();
   mParser_RowSpan.ClearSpan();
   mParser_CellSpan.ClearSpan();
-  mParser_ColumnSpan.ClearSpan();
   mParser_SlotSpan.ClearSpan();
 
   mParser_PortSpan.ClearSpan();
@@ -352,12 +307,10 @@ int morkParser::NextChar(morkEnv* ev)  // next non-white content
   }
   if (ev->Bad()) {
     mParser_State = morkParser_kBrokenState;
-    mParser_DoMore = morkBool_kFalse;
     mParser_IsDone = morkBool_kTrue;
     mParser_IsBroken = morkBool_kTrue;
     c = EOF;
   } else if (c == EOF) {
-    mParser_DoMore = morkBool_kFalse;
     mParser_IsDone = morkBool_kTrue;
   }
   return c;
@@ -455,10 +408,8 @@ void morkParser::ReadCell(morkEnv* ev) {
       // this->EndSpanOnThisByte(ev, &mParser_ColumnSpan);
 
       mParser_InCell = morkBool_kTrue;
-      this->OnNewCell(ev, *mParser_CellSpan.AsPlace(), cellMid,
-                      cellBuf);  // , mParser_CellChange
+      this->OnNewCell(ev, *mParser_CellSpan.AsPlace(), cellMid, cellBuf);
 
-      mParser_CellChange = morkChange_kNil;
       if ((c = this->NextChar(ev)) != EOF && ev->Good()) {
         // this->StartSpanOnLastByte(ev, &mParser_SlotSpan);
         if (c == '=') {
@@ -489,7 +440,6 @@ void morkParser::ReadCell(morkEnv* ev) {
       this->OnCellEnd(ev, mParser_CellSpan);
     }
   }
-  mParser_CellChange = morkChange_kNil;
 
   if (c == EOF && ev->Good()) this->UnexpectedEofError(ev);
 }
@@ -512,8 +462,6 @@ void morkParser::ReadRow(morkEnv* ev, int c)
 {
   if (ev->Good()) {
     // this->StartSpanOnLastByte(ev, &mParser_RowSpan);
-    if (mParser_Change) mParser_RowChange = mParser_Change;
-
     mork_bool cutAllRowCols = morkBool_kFalse;
 
     if (c == '[') {
@@ -526,8 +474,6 @@ void morkParser::ReadRow(morkEnv* ev, int c)
         mParser_InRow = morkBool_kTrue;
         this->OnNewRow(ev, *mParser_RowSpan.AsPlace(), mParser_RowMid,
                        cutAllRowCols);
-
-        mParser_Change = mParser_RowChange = morkChange_kNil;
 
         while ((c = this->NextChar(ev)) != EOF && ev->Good() && c != ']') {
           switch (c) {
@@ -582,8 +528,6 @@ void morkParser::ReadRow(morkEnv* ev, int c)
         this->OnNewRow(ev, *mParser_RowSpan.AsPlace(), mParser_RowMid,
                        cutAllRowCols);
 
-        mParser_Change = mParser_RowChange = morkChange_kNil;
-
         if (ev->Good()) {
           if ((c = this->NextChar(ev)) == '!')
             this->ReadRowPos(ev);
@@ -611,8 +555,6 @@ void morkParser::ReadTable(morkEnv* ev)
 {
   // this->StartSpanOnLastByte(ev, &mParser_TableSpan);
 
-  if (mParser_Change) mParser_TableChange = mParser_Change;
-
   mork_bool cutAllTableRows = morkBool_kFalse;
 
   int c = this->NextChar(ev);
@@ -626,8 +568,6 @@ void morkParser::ReadTable(morkEnv* ev)
     mParser_InTable = morkBool_kTrue;
     this->OnNewTable(ev, *mParser_TableSpan.AsPlace(), mParser_TableMid,
                      cutAllTableRows);
-
-    mParser_Change = mParser_TableChange = morkChange_kNil;
 
     while ((c = this->NextChar(ev)) != EOF && ev->Good() && c != '}') {
       if (morkCh_IsHex(c)) {
@@ -781,19 +721,16 @@ void morkParser::ReadDictForm(morkEnv* ev) {
   if (nextChar == '(') {
     nextChar = this->NextChar(ev);
     if (nextChar == morkStore_kFormColumn) {
-      int dictForm;
-
       nextChar = this->NextChar(ev);
       if (nextChar == '=') {
-        dictForm = this->NextChar(ev);
+        this->NextChar(ev);
         nextChar = this->NextChar(ev);
       } else if (nextChar == '^') {
-        dictForm = this->ReadHex(ev, &nextChar);
+        this->ReadHex(ev, &nextChar);
       } else {
         ev->NewWarning("unexpected byte in dict form");
         return;
       }
-      mParser_ValueCoil.mText_Form = dictForm;
       if (nextChar == ')') {
         nextChar = this->NextChar(ev);
         if (nextChar == '>') return;
@@ -852,8 +789,6 @@ void morkParser::ReadAlias(morkEnv* ev)
       if (mParser_Mid.mMid_Buf) {
         // this->EndSpanOnThisByte(ev, &mParser_AliasSpan);
         this->OnAlias(ev, mParser_AliasSpan, mParser_Mid);
-        // need to reset this somewhere.
-        mParser_ValueCoil.mText_Form = 0;
       }
     } else
       this->ExpectedEqualError(ev);
@@ -922,10 +857,6 @@ void morkParser::ReadMeta(morkEnv* ev, int inEndMeta)
 /*static*/ void morkParser::UnexpectedByteInMetaWarning(morkEnv* ev) {
   // This should be an error (maybe I/O error).
   ev->NewError("unexpected byte in meta");
-}
-
-/*static*/ void morkParser::NonParserTypeError(morkEnv* ev) {
-  ev->NewError("non morkParser");
 }
 
 mork_bool morkParser::MatchPattern(morkEnv* ev, const char* inPattern) {
@@ -1088,9 +1019,6 @@ void morkParser::ReadDict(morkEnv* ev)
 // zm:MetaDict  ::= zm:S? '<' zm:S? zm:Cell* zm:S? '>' /* meta attributes */
 // zm:Alias     ::= zm:S? '(' ('#')? zm:Hex+ zm:S? zm:Value ')'
 {
-  mParser_Change = morkChange_kNil;
-  mParser_AtomChange = morkChange_kNil;
-
   // this->StartSpanOnLastByte(ev, &mParser_DictSpan);
   mParser_InDict = morkBool_kTrue;
   this->OnNewDict(ev, *mParser_DictSpan.AsPlace());
@@ -1120,47 +1048,6 @@ void morkParser::ReadDict(morkEnv* ev)
     mParser_State = morkParser_kBrokenState;
   else if (c == EOF)
     mParser_State = morkParser_kDoneState;
-}
-
-void morkParser::EndSpanOnThisByte(morkEnv* mev, morkSpan* ioSpan) {
-  mork_pos here;
-  nsIMdbEnv* ev = mev->AsMdbEnv();
-  nsresult rv = mParser_Stream->Tell(ev, &here);
-  if (NS_SUCCEEDED(rv) && mev->Good()) {
-    this->SetHerePos(here);
-    ioSpan->SetEndWithEnd(mParser_PortSpan);
-  }
-}
-
-void morkParser::EndSpanOnLastByte(morkEnv* mev, morkSpan* ioSpan) {
-  mork_pos here;
-  nsIMdbEnv* ev = mev->AsMdbEnv();
-  nsresult rv = mParser_Stream->Tell(ev, &here);
-  if (NS_SUCCEEDED(rv) && mev->Good()) {
-    if (here > 0)
-      --here;
-    else
-      here = 0;
-
-    this->SetHerePos(here);
-    ioSpan->SetEndWithEnd(mParser_PortSpan);
-  }
-}
-
-void morkParser::StartSpanOnLastByte(morkEnv* mev, morkSpan* ioSpan) {
-  mork_pos here;
-  nsIMdbEnv* ev = mev->AsMdbEnv();
-  nsresult rv = mParser_Stream->Tell(ev, &here);
-  if (NS_SUCCEEDED(rv) && mev->Good()) {
-    if (here > 0)
-      --here;
-    else
-      here = 0;
-
-    this->SetHerePos(here);
-    ioSpan->SetStartWithEnd(mParser_PortSpan);
-    ioSpan->SetEndWithEnd(mParser_PortSpan);
-  }
 }
 
 void morkParser::StartSpanOnThisByte(morkEnv* mev, morkSpan* ioSpan) {
@@ -1257,9 +1144,6 @@ void morkParser::OnStartState(morkEnv* mev) {
 }
 
 /*protected non-poly*/ void morkParser::ParseChunk(morkEnv* ev) {
-  mParser_Change = morkChange_kNil;
-  mParser_DoMore = morkBool_kTrue;
-
   switch (mParser_State) {
     case morkParser_kCellState:  // 0
       this->OnCellState(ev);
@@ -1290,12 +1174,10 @@ void morkParser::OnStartState(morkEnv* mev) {
       break;
 
     case morkParser_kDoneState:  // 7
-      mParser_DoMore = morkBool_kFalse;
       mParser_IsDone = morkBool_kTrue;
       this->StopParse(ev);
       break;
     case morkParser_kBrokenState:  // 8
-      mParser_DoMore = morkBool_kFalse;
       mParser_IsBroken = morkBool_kTrue;
       this->StopParse(ev);
       break;

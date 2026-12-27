@@ -152,11 +152,6 @@ pref("browser.cache.memory.max_entry_size", 25000);
 // 200 MB = 8*25 MB
 pref("browser.cache.memory.capacity", 200000);
 
-pref("mail.imap.chunk_size", 65536);
-pref("mail.imap.min_chunk_size_threshold", 98304);
-pref("mail.imap.chunk_fast", 2);
-pref("mail.imap.chunk_ideal", 4);
-pref("mail.imap.chunk_add", 8192);
 pref("mail.imap.hide_other_users", false);
 pref("mail.imap.hide_unused_namespaces", true);
 pref("mail.imap.use_literal_plus", true);
@@ -1068,6 +1063,11 @@ pref("mailnews.oauth.loglevel", "Warn");
 pref("mailnews.oauth.usePrivateBrowser", false);
 // Use the system browser for OAuth instead of a Thunderbird window.
 pref("mailnews.oauth.useExternalBrowser", true);
+// Seconds to wait for an OAuth sign-in in the system browser, 0 for no limit.
+pref("mailnews.oauth.externalTimeout", 300);
+// Seconds before starting another OAuth sign-in after one timed out or was
+// declined. Get Messages and account setup start one right away.
+pref("mailnews.oauth.signInCooldown", 900);
 #ifndef MOZ_ESR
 // Use a net.thunderbird: URL instead of localhost for redirection.
 pref("mailnews.oauth.useSchemeRedirect", true);
@@ -1094,4 +1094,6 @@ pref("mail.microsoft.useM365Sandbox", false);
 pref("calendar.graph.enabled", true);
 #else
 pref("calendar.graph.enabled", false);
-#endif  
+#endif
+
+pref("addressbook.graph.enabled", false);

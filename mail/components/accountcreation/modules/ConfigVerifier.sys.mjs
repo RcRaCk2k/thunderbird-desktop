@@ -44,7 +44,7 @@ export class ConfigVerifier {
     this.interactive = interactive;
     this._triedBothUsernames = false;
     this._log = console.createInstance({
-      prefix: "mail.setup",
+      logModule: "mail.setup",
       maxLogLevel: "Warn",
       maxLogLevelPref: "mail.setup.loglevel",
     });
@@ -454,6 +454,9 @@ export class ConfigVerifier {
     this._log.info("verifyLogon for server at " + this.server.hostname);
 
     this.server.password = this.config.incoming.password;
+    if (this.interactive) {
+      lazy.OAuth2Module.resetSignIn(this.server);
+    }
     const uri = this.server.verifyLogon(this, this.interactive);
 
     if (uri instanceof Ci.nsIMsgMailNewsUrl) {

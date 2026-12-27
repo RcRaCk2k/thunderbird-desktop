@@ -65,7 +65,6 @@
 morkAtomSpace::~morkAtomSpace()  // assert CloseAtomSpace() executed earlier
 {
   MORK_ASSERT(mAtomSpace_HighUnderId == 0);
-  MORK_ASSERT(mAtomSpace_HighOverId == 0);
   MORK_ASSERT(this->IsShutNode());
   MORK_ASSERT(mAtomSpace_AtomAids.IsShutNode());
   MORK_ASSERT(mAtomSpace_AtomBodies.IsShutNode());
@@ -77,7 +76,6 @@ morkAtomSpace::morkAtomSpace(morkEnv* ev, const morkUsage& inUsage,
                              nsIMdbHeap* ioHeap, nsIMdbHeap* ioSlotHeap)
     : morkSpace(ev, inUsage, inScope, ioStore, ioHeap, ioSlotHeap),
       mAtomSpace_HighUnderId(morkAtomSpace_kMinUnderId),
-      mAtomSpace_HighOverId(morkAtomSpace_kMinOverId),
       mAtomSpace_AtomAids(ev, morkUsage::kMember, (nsIMdbHeap*)0, ioSlotHeap),
       mAtomSpace_AtomBodies(ev, morkUsage::kMember, (nsIMdbHeap*)0,
                             ioSlotHeap) {
@@ -96,7 +94,6 @@ morkAtomSpace::morkAtomSpace(morkEnv* ev, const morkUsage& inUsage,
     mAtomSpace_AtomAids.CloseMorkNode(ev);
     this->CloseSpace(ev);
     mAtomSpace_HighUnderId = 0;
-    mAtomSpace_HighOverId = 0;
     this->MarkShut();
   } else
     this->NonNodeError(ev);
@@ -110,30 +107,8 @@ morkAtomSpace::morkAtomSpace(morkEnv* ev, const morkUsage& inUsage,
 }
 
 mork_num morkAtomSpace::CutAllAtoms(morkEnv* ev, morkPool* ioPool) {
-#ifdef MORK_ENABLE_ZONE_ARENAS
   MORK_USED_2(ev, ioPool);
   return 0;
-#else /*MORK_ENABLE_ZONE_ARENAS*/
-  if (this->IsAtomSpaceClean()) this->MaybeDirtyStoreAndSpace();
-
-  mork_num outSlots = mAtomSpace_AtomAids.MapFill();
-  morkBookAtom* a = 0;  // old key atom in the map
-
-  morkStore* store = mSpace_Store;
-  mork_change* c = 0;
-  morkAtomAidMapIter i(ev, &mAtomSpace_AtomAids);
-  for (c = i.FirstAtom(ev, &a); c; c = i.NextAtom(ev, &a)) {
-    if (a) ioPool->ZapAtom(ev, a, &store->mStore_Zone);
-
-#  ifdef MORK_ENABLE_PROBE_MAPS
-    // do not cut anything from the map
-#  else  /*MORK_ENABLE_PROBE_MAPS*/
-    i.CutHereAtom(ev, /*key*/ (morkBookAtom**)0);
-#  endif /*MORK_ENABLE_PROBE_MAPS*/
-  }
-
-  return outSlots;
-#endif   /*MORK_ENABLE_ZONE_ARENAS*/
 }
 
 morkBookAtom* morkAtomSpace::MakeBookAtomCopyWithAid(

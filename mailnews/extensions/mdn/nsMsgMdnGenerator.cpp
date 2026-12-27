@@ -7,6 +7,8 @@
 #include "nsIMsgHeaderParser.h"
 #include "nsImapCore.h"
 #include "nsIMsgImapMailFolder.h"
+#include "nsIMsgHdr.h"
+#include "nsIMsgLocalMailFolder.h"
 #include "nsIMsgAccountManager.h"
 #include "nsMimeTypes.h"
 #include "prprf.h"
@@ -24,6 +26,7 @@
 #include "nsMsgUtils.h"
 #include "nsIWindowMediator.h"
 #include "nsNetUtil.h"
+#include "nsUnicharUtils.h"
 #include "nsIMsgDatabase.h"
 #include "mozilla/Components.h"
 #include "mozilla/Preferences.h"
@@ -152,17 +155,38 @@ bool nsMsgMdnGenerator::ProcessSendMode() {
     m_identity->GetEmail(m_email);
     if (m_email.IsEmpty()) return m_reallySendMdn;
 
-    const char* accountDomain = strchr(m_email.get(), '@');
+    const char* accountDomain = strrchr(m_email.get(), '@');
     if (!accountDomain) return m_reallySendMdn;
 
-    if (MailAddrMatch(m_email.get(), m_dntRrt.get())) {
+    nsTArray<nsString> dntEmails;
+    ExtractEmails(EncodedHeader(m_dntRrt), dntEmails);
+    NS_ConvertUTF8toUTF16 email(m_email);
+    bool onlySelf = !dntEmails.IsEmpty();
+    for (const nsString& dntEmail : dntEmails) {
+      if (!dntEmail.Equals(email, nsCaseInsensitiveStringComparator)) {
+        onlySelf = false;
+        break;
+      }
+    }
+    if (onlySelf) {
       // return address is self, don't send
       return false;
     }
 
     // *** fix me see Bug 132504 for more information
     // *** what if the message has been filtered to different account
-    if (!PL_strcasestr(m_dntRrt.get(), accountDomain)) {
+    NS_ConvertUTF8toUTF16 domain(accountDomain);
+    bool outsideDomain = dntEmails.IsEmpty();
+    for (const nsString& dntEmail : dntEmails) {
+      int32_t at = dntEmail.RFindChar('@');
+      if (at == kNotFound ||
+          !Substring(dntEmail, at)
+               .Equals(domain, nsCaseInsensitiveStringComparator)) {
+        outsideDomain = true;
+        break;
+      }
+    }
+    if (outsideDomain) {
       miscState |= MDN_OUTSIDE_DOMAIN;
     }
     if (NotInToOrCc()) miscState |= MDN_NOT_IN_TO_CC;
@@ -243,41 +267,6 @@ bool nsMsgMdnGenerator::ProcessSendMode() {
   return m_reallySendMdn;
 }
 
-bool nsMsgMdnGenerator::MailAddrMatch(const char* addr1, const char* addr2) {
-  // Comparing two email addresses returns true if matched; local/account
-  // part comparison is case sensitive; domain part comparison is case
-  // insensitive
-  bool isMatched = true;
-  const char *atSign1 = nullptr, *atSign2 = nullptr;
-  const char *lt = nullptr, *local1 = nullptr, *local2 = nullptr;
-  const char *end1 = nullptr, *end2 = nullptr;
-
-  if (!addr1 || !addr2) return false;
-
-  lt = strchr(addr1, '<');
-  local1 = !lt ? addr1 : lt + 1;
-  lt = strchr(addr2, '<');
-  local2 = !lt ? addr2 : lt + 1;
-  end1 = strchr(local1, '>');
-  if (!end1) end1 = addr1 + strlen(addr1);
-  end2 = strchr(local2, '>');
-  if (!end2) end2 = addr2 + strlen(addr2);
-  atSign1 = strchr(local1, '@');
-  atSign2 = strchr(local2, '@');
-  if (!atSign1 || !atSign2  // ill formed addr spec
-      || (atSign1 - local1) != (atSign2 - local2)) {
-    isMatched = false;
-  } else if (strncmp(local1, local2, (atSign1 - local1))) {
-    // case sensitive compare for local part
-    isMatched = false;
-  } else if ((end1 - atSign1) != (end2 - atSign2) ||
-             PL_strncasecmp(atSign1, atSign2, (end1 - atSign1))) {
-    // case insensitive compare for domain part
-    isMatched = false;
-  }
-  return isMatched;
-}
-
 bool nsMsgMdnGenerator::NotInToOrCc() {
   nsCString reply_to;
   nsCString to;
@@ -287,17 +276,23 @@ bool nsMsgMdnGenerator::NotInToOrCc() {
   m_headers->ExtractHeader(HEADER_TO, true, to);
   m_headers->ExtractHeader(HEADER_CC, true, cc);
 
-  // start with a simple check
-  if ((!to.IsEmpty() && PL_strcasestr(to.get(), m_email.get())) ||
-      (!cc.IsEmpty() && PL_strcasestr(cc.get(), m_email.get()))) {
-    return false;
-  }
+  nsTArray<nsString> recipients;
+  ExtractEmails(EncodedHeader(to), recipients);
+  nsTArray<nsString> ccEmails;
+  ExtractEmails(EncodedHeader(cc), ccEmails);
+  recipients.AppendElements(std::move(ccEmails));
 
-  if ((!reply_to.IsEmpty() && !to.IsEmpty() &&
-       PL_strcasestr(to.get(), reply_to.get())) ||
-      (!reply_to.IsEmpty() && !cc.IsEmpty() &&
-       PL_strcasestr(cc.get(), reply_to.get()))) {
-    return false;
+  nsTArray<nsString> ownEmails;
+  ExtractEmails(DecodedHeader(NS_ConvertUTF8toUTF16(reply_to)), ownEmails);
+  ownEmails.AppendElement(NS_ConvertUTF8toUTF16(m_email));
+
+  for (const nsString& recipient : recipients) {
+    for (const nsString& own : ownEmails) {
+      if (!own.IsEmpty() &&
+          recipient.Equals(own, nsCaseInsensitiveStringComparator)) {
+        return false;
+      }
+    }
   }
   return true;
 }
@@ -309,11 +304,27 @@ bool nsMsgMdnGenerator::ValidateReturnPath() {
 
   nsCString returnPath;
   m_headers->ExtractHeader(HEADER_RETURN_PATH, false, returnPath);
-  if (returnPath.IsEmpty()) {
+  nsTArray<nsString> returnPathEmails;
+  ExtractEmails(EncodedHeader(returnPath), returnPathEmails);
+  nsTArray<nsString> dntEmails;
+  ExtractEmails(EncodedHeader(m_dntRrt), dntEmails);
+  if (returnPathEmails.Length() != 1 || dntEmails.IsEmpty()) {
     m_autoSend = false;
     return m_reallySendMdn;
   }
-  m_autoSend = MailAddrMatch(returnPath.get(), m_dntRrt.get());
+
+  // RFC 8098 section 2.1: don't send automatically if any requested recipient
+  // differs from the Return-Path address.
+  // Compare the whole address case-insensitively for consistency with address
+  // matching elsewhere.
+  for (const nsString& dntEmail : dntEmails) {
+    if (dntEmail.IsEmpty() ||
+        !dntEmail.Equals(returnPathEmails[0],
+                         nsCaseInsensitiveStringComparator)) {
+      m_autoSend = false;
+      break;
+    }
+  }
   return m_reallySendMdn;
 }
 
@@ -788,8 +799,16 @@ nsresult nsMsgMdnGenerator::InitAndProcess(bool* needToAskUser) {
     if (!m_identity) {
       // check if this is a message delivered to the global inbox,
       // in which case we find the originating account's identity.
+      // Use the account key recorded at delivery time, not the message's
+      // X-Account-Key header, which the sender may have written.
       nsCString accountKey;
-      m_headers->ExtractHeader(HEADER_X_MOZILLA_ACCOUNT_KEY, false, accountKey);
+      nsCOMPtr<nsIMsgLocalMailFolder> localFolder = do_QueryInterface(m_folder);
+      nsCOMPtr<nsIMsgDBHdr> msgHdr;
+      if (localFolder &&
+          NS_SUCCEEDED(
+              m_folder->GetMsgHdr(m_key, getter_AddRefs(msgHdr)))) {
+        msgHdr->GetAccountKey(accountKey);
+      }
       nsCOMPtr<nsIMsgAccount> account;
       if (!accountKey.IsEmpty()) {
         accountManager->GetAccount(accountKey, getter_AddRefs(account));
@@ -805,27 +824,30 @@ nsresult nsMsgMdnGenerator::InitAndProcess(bool* needToAskUser) {
         nsTArray<RefPtr<nsIMsgIdentity>> servIdentities;
         accountManager->GetIdentitiesForServer(m_server, servIdentities);
 
-        // First check in the "To:" header
-        for (auto ident : servIdentities) {
-          nsCString identEmail;
-          ident->GetEmail(identEmail);
-          if (!mailTo.IsEmpty() && !identEmail.IsEmpty() &&
-              CaseInsensitiveFindInReadable(identEmail, mailTo)) {
-            m_identity = ident;
-            break;
-          }
-        }
-        // If no match, check the "Cc:" header
-        if (!m_identity) {
-          for (auto ident : servIdentities) {
+        // Returns the first identity whose address is one of the mailboxes
+        // in the header.
+        auto findIdentity = [&](const nsCString& header) -> nsIMsgIdentity* {
+          nsTArray<nsString> emails;
+          ExtractEmails(EncodedHeader(header), emails);
+          for (const auto& ident : servIdentities) {
             nsCString identEmail;
             ident->GetEmail(identEmail);
-            if (!mailCC.IsEmpty() && !identEmail.IsEmpty() &&
-                CaseInsensitiveFindInReadable(identEmail, mailCC)) {
-              m_identity = ident;
-              break;
+            if (identEmail.IsEmpty()) {
+              continue;
+            }
+            NS_ConvertUTF8toUTF16 identEmail16(identEmail);
+            for (const nsString& email : emails) {
+              if (email.Equals(identEmail16,
+                               nsCaseInsensitiveStringComparator)) {
+                return ident;
+              }
             }
           }
+          return nullptr;
+        };
+        m_identity = findIdentity(mailTo);
+        if (!m_identity) {
+          m_identity = findIdentity(mailCC);
         }
 
         // If still no match, use the first identity

@@ -9,6 +9,10 @@ use ms_graph_tb::{
         item_body::ItemBody, location::Location,
     },
 };
+use protocol_shared::safe_xpcom::event_description::{
+    EventDescription, EventDescriptionContentType,
+};
+use xpcom::RefPtr;
 
 /// The properties of a calendar event that Thunderbird writes to the server
 /// when creating or updating an event.
@@ -18,10 +22,9 @@ pub(crate) struct CalendarEventFields {
     pub start_timezone: String,
     pub end_date_time: String,
     pub end_timezone: String,
-    pub location: String,
-    pub description: String,
-    pub description_is_html: bool,
     pub is_all_day: bool,
+    pub description: RefPtr<EventDescription>,
+    pub location: String,
 }
 
 impl CalendarEventFields {
@@ -45,11 +48,10 @@ impl CalendarEventFields {
                 ..Default::default()
             }),
             body: Some(ItemBody {
-                content: notnull!(self.description.clone()),
-                content_type: Some(if self.description_is_html {
-                    BodyType::Html
-                } else {
-                    BodyType::Text
+                content: notnull!(self.description.content.clone()),
+                content_type: Some(match self.description.content_type {
+                    EventDescriptionContentType::Html => BodyType::Html,
+                    EventDescriptionContentType::Text => BodyType::Text,
                 }),
             }),
             is_all_day: notnull!(self.is_all_day),

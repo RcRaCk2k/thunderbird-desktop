@@ -20,7 +20,10 @@ use ms_graph_tb::{
 use protocol_shared::{
     EXCHANGE_MAX_PAGE_SIZE, ServerType,
     client::DoOperation,
-    safe_xpcom::event_listener::{CalendarEventData, SafeGraphCalendarEventListener},
+    safe_xpcom::{
+        event_description::{EventDescription, EventDescriptionContentType},
+        event_listener::{CalendarEventData, SafeGraphCalendarEventListener},
+    },
 };
 
 use crate::{client::XpComGraphClient, error::XpComGraphError};
@@ -236,12 +239,19 @@ fn calendar_event_data(event: Event) -> Result<CalendarEventData, XpComGraphErro
         .location
         .and_then(|location| location.display_name.flatten())
         .unwrap_or_default();
-    let (description, description_is_html) = match event.body {
-        Some(body) => (
+    // From manual testing, events that are created without specifying a
+    // description come down with empty HTML descriptions (even those created
+    // via the API without specifying a `body` object), so an empty description
+    // is not an error.
+    let description = match event.body {
+        Some(body) => EventDescription::new(
             body.content.flatten().unwrap_or_default(),
-            body.content_type == Some(BodyType::Html),
+            match body.content_type {
+                Some(BodyType::Html) => EventDescriptionContentType::Html,
+                _ => EventDescriptionContentType::Text,
+            },
         ),
-        None => (String::new(), false),
+        None => EventDescription::new(String::new(), EventDescriptionContentType::Text),
     };
     let is_all_day = event.is_all_day.flatten().unwrap_or(false);
 
@@ -318,7 +328,6 @@ fn calendar_event_data(event: Event) -> Result<CalendarEventData, XpComGraphErro
         end_time_zone: end.time_zone.flatten().unwrap_or_else(|| "UTC".to_string()),
         location,
         description,
-        description_is_html,
         is_all_day,
         event_type,
         series_master_id,

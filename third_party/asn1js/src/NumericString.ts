@@ -1,11 +1,10 @@
-import { LocalSimpleStringBlockParams, LocalSimpleStringBlock, LocalSimpleStringBlockJson } from "./internals/LocalSimpleStringBlock";
+import { type LocalSimpleStringBlockParams, LocalSimpleStringBlock, type LocalSimpleStringBlockJson } from "./internals/LocalSimpleStringBlock";
 import { typeStore } from "./TypeStore";
 
 export type NumericStringParams = LocalSimpleStringBlockParams;
 export type NumericStringJson = LocalSimpleStringBlockJson;
 
 export class NumericString extends LocalSimpleStringBlock {
-
   static {
     typeStore.NumericString = this;
   }
@@ -18,5 +17,4 @@ export class NumericString extends LocalSimpleStringBlock {
     this.idBlock.tagClass = 1; // UNIVERSAL
     this.idBlock.tagNumber = 18; // NumericString
   }
-
 }

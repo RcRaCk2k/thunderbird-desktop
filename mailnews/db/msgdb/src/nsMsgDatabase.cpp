@@ -128,6 +128,11 @@ nsMsgDBService::~nsMsgDBService() {
 #endif
 }
 
+NS_IMETHODIMP nsMsgDBService::RemoveFromCache(nsIMsgDatabase* db) {
+  m_dbCache.RemoveElement(static_cast<nsMsgDatabase*>(db));
+  return NS_OK;
+}
+
 NS_IMETHODIMP nsMsgDBService::OpenFolderDB(nsIMsgFolder* aFolder,
                                            bool aLeaveInvalidDB,
                                            nsIMsgDatabase** _retval) {
@@ -692,37 +697,20 @@ void nsMsgDatabase::ClearEntry(PLDHashTable* aTable, PLDHashEntryHdr* aEntry) {
 
 nsresult nsMsgDatabase::AddHdrToUseCache(nsIMsgDBHdr* hdr, nsMsgKey key) {
   if (!m_headersInUse) {
-    mdb_count numHdrs = MSG_HASH_SIZE;
-    if (m_mdbAllMsgHeadersTable) {
-      m_mdbAllMsgHeadersTable->GetCount(GetEnv(), &numHdrs);
-    }
-
-    m_headersInUse =
-        new PLDHashTable(&gMsgDBHashTableOps, sizeof(struct MsgHdrHashElement),
-                         std::max((mdb_count)MSG_HASH_SIZE, numHdrs));
+    m_headersInUse = new PLDHashTable(
+        &gMsgDBHashTableOps, sizeof(struct MsgHdrHashElement), MSG_HASH_SIZE);
   }
 
-  if (m_headersInUse) {
-    if (key == nsMsgKey_None) {
-      hdr->GetMessageKey(&key);
-    }
-
-    PLDHashEntryHdr* entry =
-        m_headersInUse->Add((void*)(uintptr_t)key, mozilla::fallible);
-    if (!entry) {
-      return NS_ERROR_OUT_OF_MEMORY;  // XXX out of memory
-    }
-
-    MsgHdrHashElement* element = static_cast<MsgHdrHashElement*>(entry);
-    element->mHdr = hdr;
-    element->mKey = key;
-    // the hash table won't add ref, we'll do it ourselves
-    // stand for the addref that CreateMsgHdr normally does.
-    NS_ADDREF(hdr);
-    return NS_OK;
+  PLDHashEntryHdr* entry =
+      m_headersInUse->Add((void*)(uintptr_t)key, mozilla::fallible);
+  if (!entry) {
+    return NS_ERROR_OUT_OF_MEMORY;  // XXX out of memory
   }
 
-  return NS_ERROR_OUT_OF_MEMORY;
+  MsgHdrHashElement* element = static_cast<MsgHdrHashElement*>(entry);
+  element->mHdr = hdr;
+  element->mKey = key;
+  return NS_OK;
 }
 
 nsresult nsMsgDatabase::ClearUseHdrCache() {
@@ -748,11 +736,11 @@ nsresult nsMsgDatabase::ClearUseHdrCache() {
 
 nsresult nsMsgDatabase::RemoveHdrFromUseCache(nsIMsgDBHdr* hdr, nsMsgKey key) {
   if (m_headersInUse) {
-    if (key == nsMsgKey_None) {
-      hdr->GetMessageKey(&key);
+    auto* element = static_cast<MsgHdrHashElement*>(
+        m_headersInUse->Search((const void*)(uintptr_t)key));
+    if (element && element->mHdr == hdr) {
+      m_headersInUse->RemoveEntry(element);
     }
-
-    m_headersInUse->Remove((void*)(uintptr_t)key);
   }
   return NS_OK;
 }
@@ -768,12 +756,10 @@ nsresult nsMsgDatabase::CreateMsgHdr(nsIMdbRow* hdrRow, nsMsgKey key,
     return rv;
   }
 
-  nsMsgHdr* msgHdr = new nsMsgHdr(this, hdrRow);
+  RefPtr<nsMsgHdr> msgHdr = new nsMsgHdr(this, hdrRow);
   msgHdr->SetMessageKey(key);
-  // don't need to addref here; GetHdrFromUseCache addrefs.
-  *result = msgHdr;
-
   AddHdrToCache(msgHdr, key);
+  msgHdr.forget(result);
 
   return NS_OK;
 }
@@ -1115,6 +1101,67 @@ nsresult nsMsgDatabase::Open(nsMsgDBService* aDBService, nsIFile* summaryFile,
     return rv;
   }
 
+  if (NS_SUCCEEDED(rv)) {
+    NS_ENSURE_STATE(m_dbFolderInfo);
+
+    // Check if any migration is required.
+    uint32_t version;
+    rv = m_dbFolderInfo->GetVersion(&version);
+    NS_ENSURE_SUCCESS(rv, rv);
+    if (version != kMsgDBVersion) {
+      // Uh-oh... This database requires upgrading.
+      MOZ_LOG_FMT(
+          DBLog, LogLevel::Warning,
+          "DB migration required to upgrade '{}' from version {} to version {}",
+          summaryFile->HumanReadablePath(), version, kMsgDBVersion);
+
+      // See https://bugzilla.mozilla.org/show_bug.cgi?id=2094941 for the
+      // planned version numbers.
+      // But for now, no migrations are defined.
+      rv = NS_MSG_ERROR_FOLDER_SUMMARY_OUT_OF_DATE;
+
+      // In the near future, we'll have virtual functions to perform whatever
+      // migration steps are needed. Virtual because most migrations will only
+      // apply to one class of database.
+      // The DB version is kept in sync across all database classes.
+      // For example, migration 1->2 will be the IMAP UID separation migration,
+      // (Bug 1806770) so Migrate1To2() will be implemented for
+      // nsImapMailDatabase, but will be no-ops for the other DB classes.
+      // The migration functions will operate in-place (the DB is already in
+      // RAM). A commit to update the on-disk data will only be performed upon
+      // a successful migration.
+      //
+      // Example:
+      //
+      //  if (version == 1) {
+      //   rv = Migrate1To2();
+      //   if (NS_SUCCEEDED(rv)) {
+      //     version = 2;
+      //   }
+      // }
+      // // We can move up more than one version at a time...
+      // if( version == 2) {
+      //   rv = Migrate2To3();
+      //   if (NS_SUCCEEDED(rv)) {
+      //     version = 3;
+      //   }
+      // }
+      //
+      // if(NS_SUCCEEDED(rv)) {
+      //   // Update the version number...
+      //   rv = m_dbFolderInfo->SetVersion(kMsgDBVersion);
+      //   if (NS_SUCCEEDED(rv)) {
+      //     // ... and commit all the changes.
+      //     rv = Commit(nsMsgDBCommitType::kCompressCommit);
+      //   }
+      // }
+
+      if (NS_FAILED(rv)) {
+        MOZ_LOG_FMT(DBLog, LogLevel::Error, "DB migration failed for '{}': {}",
+                    summaryFile->HumanReadablePath(), rv);
+      }
+    }
+  }
   return CheckForErrors(rv, aCreate, aLeaveInvalidDB, aDBService, summaryFile);
 }
 
@@ -1129,7 +1176,6 @@ nsresult nsMsgDatabase::CheckForErrors(nsresult err, bool create,
                                        bool leaveInvalid,
                                        nsMsgDBService* aDBService,
                                        nsIFile* summaryFile) {
-  nsCOMPtr<nsIDBFolderInfo> folderInfo;
   bool summaryFileExists;
   bool newFile = false;
   bool deleteInvalidDB = false;
@@ -1160,9 +1206,11 @@ nsresult nsMsgDatabase::CheckForErrors(nsresult err, bool create,
         }
       }
       // compare current version of db versus filed out version info.
+      bool valid;
+      m_dbFolderInfo->GetValid(&valid);
       uint32_t version;
       m_dbFolderInfo->GetVersion(&version);
-      if (version != kMsgDBVersion) {
+      if (!valid || version != kMsgDBVersion) {
         err = NS_MSG_ERROR_FOLDER_SUMMARY_OUT_OF_DATE;
       }
 
@@ -1220,6 +1268,11 @@ nsresult nsMsgDatabase::CheckForErrors(nsresult err, bool create,
  * Open the MDB database synchronously or async based on sync argument.
  * If successful, this routine will set up the m_mdbStore and m_mdbEnv of
  * the database object so other database calls can work.
+ *
+ * If `create` is true, this method will succeed even if `dbFile` doesn't
+ * already exist.
+ * If `create is false, and `dbFile` doesn't already exist, this method will
+ * fail with NS_MSG_ERROR_FOLDER_SUMMARY_MISSING.
  */
 nsresult nsMsgDatabase::OpenMDB(nsIFile* dbFile, bool create) {
   PROFILER_MARKER_TEXT("nsMsgDatabase::OpenMDB", MAILNEWS,
@@ -1509,6 +1562,8 @@ const char* kThreadHdrsScope =
     "ns:msg:db:row:scope:threads:all";  // scope for all threads table
 const char* kAllThreadsTableKind =
     "ns:msg:db:table:kind:allthreads";  // kind for table of all threads
+const char* kSearchResultsScope =
+    "ns:msg:db:row:scope:results:all";  // scope for cached search hits
 const char* kSubjectColumnName = "subject";
 const char* kSenderColumnName = "sender";
 const char* kMessageIdColumnName = "message-id";
@@ -1542,12 +1597,10 @@ const char* kFixedBadRefThreadingProp = "fixedBadRefThreading";
 // set up empty tables, dbFolderInfo, etc.
 nsresult nsMsgDatabase::InitNewDB() {
   nsresult err = NS_OK;
-
   err = InitMDBInfo();
   if (NS_SUCCEEDED(err)) {
     nsDBFolderInfo* dbFolderInfo = new nsDBFolderInfo(this);
-    err = dbFolderInfo->AddToNewMDB();
-    dbFolderInfo->SetVersion(kMsgDBVersion);
+    err = dbFolderInfo->AddToNewMDB(kMsgDBVersion);
     dbFolderInfo->SetBooleanProperty("forceReparse", false);
     dbFolderInfo->SetBooleanProperty(kFixedBadRefThreadingProp, true);
 
@@ -1949,9 +2002,7 @@ NS_IMETHODIMP nsMsgDatabase::DeleteHeader(nsIMsgDBHdr* msg,
   // only need to do this for mail - will this speed up news expiration?
   SetHdrFlag(msg, true, nsMsgMessageFlags::Expunged);  // tell mailbox (mail)
 
-  bool hdrWasNew =
-      m_newSet.BinaryIndexOf(key) != nsTArray<unsigned int>::NoIndex;
-  m_newSet.RemoveElement(key);
+  bool hdrWasNew = m_newSet.RemoveElementSorted(key);
 
   if (m_dbFolderInfo) {
     m_dbFolderInfo->ChangeNumMessages(-1);
@@ -2060,8 +2111,7 @@ uint32_t nsMsgDatabase::GetStatusFlags(nsIMsgDBHdr* msgHdr,
 
   nsMsgKey key;
   (void)msgHdr->GetMessageKey(&key);
-  if ((!m_newSet.IsEmpty() && m_newSet[m_newSet.Length() - 1] == key) ||
-      (m_newSet.BinaryIndexOf(key) != nsTArray<unsigned int>::NoIndex)) {
+  if (IsKeyNew(key)) {
     statusFlags |= nsMsgMessageFlags::New;
   }
 
@@ -2158,7 +2208,7 @@ nsresult nsMsgDatabase::MarkHdrReadInDB(nsIMsgDBHdr* msgHdr, bool bRead,
   (void)msgHdr->GetMessageKey(&key);
   msgHdr->GetFlags(&oldFlags);
 
-  m_newSet.RemoveElement(key);
+  m_newSet.RemoveElementSorted(key);
   (void)ContainsKey(key, &hdrInDB);
   if (hdrInDB && m_dbFolderInfo) {
     if (bRead) {
@@ -2528,7 +2578,7 @@ nsresult nsMsgDatabase::MarkHdrRead(nsIMsgDBHdr* msgHdr, bool bRead,
 NS_IMETHODIMP
 nsMsgDatabase::MarkNotNew(nsMsgKey aKey, nsIDBChangeListener* aInstigator) {
   NS_ENSURE_ARG_POINTER(aKey);
-  m_newSet.RemoveElement(aKey);
+  m_newSet.RemoveElementSorted(aKey);
   return SetKeyFlag(aKey, false, nsMsgMessageFlags::New, aInstigator);
 }
 
@@ -2570,17 +2620,16 @@ NS_IMETHODIMP nsMsgDatabase::MarkAllRead(nsTArray<nsMsgKey>& aThoseMarked) {
 }
 
 NS_IMETHODIMP nsMsgDatabase::AddToNewList(nsMsgKey key) {
-  // Typically, we add new keys in increasing order...
-  // Most servers provide the keys (for imap, keys are UIDs) in increasing
-  // (ascending) order, so if the new key is larger than the last key stored
-  // in the array, we append it. But some servers (e.g. yahoo) return the keys
-  // in reverse order so we still add them to the array if the key is not
-  // already there. Before using the array, the keys must be sorted in ascending
-  // order so that all new messages are marked properly (with orange dot) when
-  // first displayed. See SortNewKeysIfNeeded().
-  if (m_newSet.IsEmpty() || key > m_newSet[m_newSet.Length() - 1] ||
-      !m_newSet.Contains(key)) {
+  // m_newSet is kept in ascending order, so that lookups can use a binary
+  // search. In most cases keys (for IMAP, UIDs) are provided in increasing
+  // order per arriving message.
+  if (m_newSet.IsEmpty() || key > m_newSet.LastElement()) {
     m_newSet.AppendElement(key);
+    return NS_OK;
+  }
+  size_t index = m_newSet.IndexOfFirstElementGt(key);
+  if (index == 0 || m_newSet[index - 1] != key) {
+    m_newSet.InsertElementAt(index, key);
   }
   return NS_OK;
 }
@@ -2622,18 +2671,9 @@ NS_IMETHODIMP nsMsgDatabase::HasNew(bool* _retval) {
   return NS_OK;
 }
 
-/**
- * Ensure the keys for new messages are in ascending order (lowest first).
- * Sorting is needed only for servers that return keys in descending order and
- * when there is more than 1 new key in the "new" array. See AddToNewList().
- */
-NS_IMETHODIMP nsMsgDatabase::SortNewKeysIfNeeded() {
-  size_t hiIdx = m_newSet.Length() - 1;
-  if (hiIdx > 0 && m_newSet.ElementAt(hiIdx - 1) > m_newSet.ElementAt(hiIdx)) {
-    m_newSet.Sort();
-  }
-  return NS_OK;
-}
+// m_newSet is kept in ascending order in case of a Mork backend, so this will
+// do nothing here.
+NS_IMETHODIMP nsMsgDatabase::SortNewKeysIfNeeded() { return NS_OK; }
 
 NS_IMETHODIMP nsMsgDatabase::GetFirstNew(nsMsgKey* result) {
   bool hasnew;
@@ -3562,9 +3602,8 @@ NS_IMETHODIMP nsMsgDatabase::SetSummaryValid(bool valid /* = true */) {
         do_GetService("@mozilla.org/msgDatabase/msgDBService;1");
     static_cast<nsMsgDBService*>(serv.get())->EnsureCached(this);
   }
-  // setting the version to 0 ought to make it pretty invalid.
   if (m_dbFolderInfo) {
-    m_dbFolderInfo->SetVersion(valid ? kMsgDBVersion : 0);
+    m_dbFolderInfo->SetValid(valid);
   }
 
   // for default db (and news), there's no nothing to set to make it it valid
@@ -4903,13 +4942,21 @@ nsresult nsMsgDatabase::GetSearchResultsTable(const nsACString& searchFolderUri,
   mdb_bool mustBeUnique;
   NS_ENSURE_TRUE(m_mdbStore, NS_ERROR_NULL_POINTER);
 
-  nsresult err = m_mdbStore->StringToToken(
+  // These tables need their own scope. Thread tables are in the scope of the
+  // headers and have message keys as ids, so a new thread would take over a
+  // search results table there if its id is the key of the new message.
+  mdb_scope scopeToken;
+  nsresult err =
+      m_mdbStore->StringToToken(GetEnv(), kSearchResultsScope, &scopeToken);
+  NS_ENSURE_SUCCESS(err, err);
+
+  err = m_mdbStore->StringToToken(
       GetEnv(), PromiseFlatCString(searchFolderUri).get(), &kindToken);
-  err = m_mdbStore->GetTableKind(GetEnv(), m_hdrRowScopeToken, kindToken,
-                                 &numTables, &mustBeUnique, table);
+  err = m_mdbStore->GetTableKind(GetEnv(), scopeToken, kindToken, &numTables,
+                                 &mustBeUnique, table);
   if ((!*table || NS_FAILED(err)) && createIfMissing) {
-    err = m_mdbStore->NewTable(GetEnv(), m_hdrRowScopeToken, kindToken, true,
-                               nullptr, table);
+    err = m_mdbStore->NewTable(GetEnv(), scopeToken, kindToken, true, nullptr,
+                               table);
   }
 
   return *table ? err : NS_ERROR_FAILURE;

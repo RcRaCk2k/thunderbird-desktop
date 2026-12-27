@@ -877,7 +877,6 @@ pub fn supported_capabilities() -> crate::valid::Capabilities {
         | Caps::SHADER_FLOAT16
         | Caps::SHADER_INT16
         | Caps::TEXTURE_EXTERNAL
-        | Caps::SHADER_FLOAT16_IN_FLOAT32
         | Caps::SHADER_BARYCENTRICS
         | Caps::MESH_SHADER
         | Caps::MESH_SHADER_POINT_TOPOLOGY
@@ -893,6 +892,7 @@ pub fn supported_capabilities() -> crate::valid::Capabilities {
         | Caps::MEMORY_DECORATION_COHERENT
         | Caps::LINEAR_INTERPOLATION
         | Caps::DEBUG_PRINTF
+        | Caps::UNRESTRICTED_POINTER_PARAMETERS
 }
 
 #[test]

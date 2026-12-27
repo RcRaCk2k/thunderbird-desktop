@@ -4,8 +4,8 @@
 
 import { getLazyTemplate } from "moz-src:///comm/mail/base/content/modules/TemplateLoader.mjs";
 import templateMarkup from "../templates/address-book.html" with { type: "text" };
-import "chrome://messenger/content/accountcreation/content/widgets/account-hub-step.mjs"; // eslint-disable-line import-x/no-unassigned-import
-import "chrome://messenger/content/accountcreation/content/widgets/account-hub-footer.mjs"; // eslint-disable-line import-x/no-unassigned-import
+import "chrome://messenger/content/accountcreation/content/widgets/account-hub-step.mjs";
+import "chrome://messenger/content/accountcreation/content/widgets/account-hub-footer.mjs";
 
 const lazy = {};
 ChromeUtils.defineESModuleGetters(lazy, {
@@ -92,7 +92,7 @@ class AccountHubAddressBook extends HTMLElement {
    * States of the email setup flow, based on the ID's of the steps in the
    * flow.
    *
-   * @type {object}
+   * @type {{ [key: string]: object }}
    */
   #states = {
     optionSelectSubview: {
@@ -118,6 +118,14 @@ class AccountHubAddressBook extends HTMLElement {
       forwardEnabled: false,
       subview: {},
       templateId: "address-book-remote-account-form",
+    },
+    graphAccountSubview: {
+      id: "addressBookGraphAccountFormSubview",
+      nextStep: true,
+      previousStep: "optionSelectSubview",
+      forwardEnabled: false,
+      subview: {},
+      templateId: "address-book-graph-account-form",
     },
     ldapAccountSubview: {
       id: "addressBookLdapAccountFormSubview",
@@ -500,6 +508,28 @@ class AccountHubAddressBook extends HTMLElement {
         }
 
         await this.#openAddressBook(directory.UID);
+
+        break;
+      }
+      case "graphAccountSubview": {
+        try {
+          const dirPrefId = lazy.MailServices.ab.newAddressBook(
+            stateData.name,
+            stateData.uri,
+            Ci.nsIAbManager.GRAPH_DIRECTORY_TYPE,
+            stateData.username
+          );
+
+          const directory = lazy.MailServices.ab.getDirectoryFromId(dirPrefId);
+
+          await this.#openAddressBook(directory.UID);
+          this.reset();
+        } catch (error) {
+          this.#currentSubview.showNotification({
+            fluentTitleId: "address-book-graph-creation-error",
+            type: "error",
+          });
+        }
 
         break;
       }

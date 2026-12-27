@@ -10,25 +10,25 @@ Services.scriptloader.loadSubScript(
   this
 );
 
-let gAccount, gFolders, gMessage;
+let gAccount, gMessage;
 
 add_setup(async () => {
   gAccount = createAccount();
   addIdentity(gAccount);
-  gFolders = gAccount.incomingServer.rootFolder.subFolders;
-  await createMessages(gFolders[0], {
+  const [folder] = gAccount.incomingServer.rootFolder.subFolders;
+  await createMessages(folder, {
     count: 1,
     body: {
       contentType: "text/html",
       body: await IOUtils.readUTF8(getTestFilePath(`data/content.html`)),
     },
   });
-  gMessage = [...gFolders[0].messages][0];
+  gMessage = [...folder.messages][0];
 
   const about3Pane = document.getElementById("tabmail").currentAbout3Pane;
   about3Pane.restoreState({
     folderPaneVisible: true,
-    folderURI: gFolders[0],
+    folderURI: folder.URI,
     messagePaneVisible: true,
   });
   about3Pane.threadTree.selectedIndex = 0;
@@ -72,6 +72,8 @@ async function subtest_action_popup_menu(
 }
 
 add_task(async function test_browser_action_menu_popup_mv2() {
+  const tabmail = document.getElementById("tabmail");
+  const aboutMessage = tabmail.currentAboutMessage;
   await subtest_action_popup_menu(
     window,
     {
@@ -79,7 +81,9 @@ add_task(async function test_browser_action_menu_popup_mv2() {
       context: "browser_action_menu",
     },
     {
-      pageUrl: /^mailbox\:/,
+      pageUrl: aboutMessage.remoteReaderEnabled
+        ? /^mail-message\:/
+        : /^mailbox\:/,
       menuItemId: "browser_action_menu",
     },
     { active: true, index: 0, type: "mail" },
@@ -102,7 +106,9 @@ add_task(async function test_browser_action_menu_popup_message_window_mv2() {
       context: "browser_action_menu",
     },
     {
-      pageUrl: /^mailbox\:/,
+      pageUrl: testWindow.messageBrowser.contentWindow.remoteReaderEnabled
+        ? /^mail-message\:/
+        : /^mailbox\:/,
       menuItemId: "browser_action_menu",
     },
     { active: true, index: 0, type: "messageDisplay" },
@@ -129,7 +135,9 @@ add_task(async function test_message_display_action_menu_popup_pane_mv2() {
       context: "message_display_action_menu",
     },
     {
-      pageUrl: /^mailbox\:/,
+      pageUrl: aboutMessage.remoteReaderEnabled
+        ? /^mail-message\:/
+        : /^mailbox\:/,
       menuItemId: "message_display_action_menu",
     },
     { active: true, index: 0, type: "mail" },
@@ -151,7 +159,9 @@ add_task(async function test_message_display_action_menu_popup_tab_mv2() {
       context: "message_display_action_menu",
     },
     {
-      pageUrl: /^mailbox\:/,
+      pageUrl: tab.chromeBrowser.contentWindow.remoteReaderEnabled
+        ? /^mail-message\:/
+        : /^mailbox\:/,
       menuItemId: "message_display_action_menu",
     },
     { active: true, index: 1, type: "messageDisplay" },
@@ -175,7 +185,9 @@ add_task(async function test_message_display_action_menu_popup_window_mv2() {
       context: "message_display_action_menu",
     },
     {
-      pageUrl: /^mailbox\:/,
+      pageUrl: testWindow.messageBrowser.contentWindow.remoteReaderEnabled
+        ? /^mail-message\:/
+        : /^mailbox\:/,
       menuItemId: "message_display_action_menu",
     },
     { active: true, index: 0, type: "messageDisplay" },
@@ -240,6 +252,8 @@ add_task(async function test_compose_action_menu_popup_formattoolbar_mv2() {
 });
 
 add_task(async function test_browser_action_menu_popup_mv3() {
+  const tabmail = document.getElementById("tabmail");
+  const aboutMessage = tabmail.currentAboutMessage;
   await subtest_action_popup_menu(
     window,
     {
@@ -247,7 +261,9 @@ add_task(async function test_browser_action_menu_popup_mv3() {
       context: "action_menu",
     },
     {
-      pageUrl: /^mailbox\:/,
+      pageUrl: aboutMessage.remoteReaderEnabled
+        ? /^mail-message\:/
+        : /^mailbox\:/,
       menuItemId: "action_menu",
     },
     { active: true, index: 0, type: "mail" },
@@ -270,7 +286,9 @@ add_task(async function test_browser_action_menu_popup_message_window_mv3() {
       context: "action_menu",
     },
     {
-      pageUrl: /^mailbox\:/,
+      pageUrl: testWindow.messageBrowser.contentWindow.remoteReaderEnabled
+        ? /^mail-message\:/
+        : /^mailbox\:/,
       menuItemId: "action_menu",
     },
     { active: true, index: 0, type: "messageDisplay" },
@@ -297,7 +315,9 @@ add_task(async function test_message_display_action_menu_popup_pane_mv3() {
       context: "message_display_action_menu",
     },
     {
-      pageUrl: /^mailbox\:/,
+      pageUrl: aboutMessage.remoteReaderEnabled
+        ? /^mail-message\:/
+        : /^mailbox\:/,
       menuItemId: "message_display_action_menu",
     },
     { active: true, index: 0, type: "mail" },
@@ -319,7 +339,9 @@ add_task(async function test_message_display_action_menu_popup_tab_mv3() {
       context: "message_display_action_menu",
     },
     {
-      pageUrl: /^mailbox\:/,
+      pageUrl: tab.chromeBrowser.contentWindow.remoteReaderEnabled
+        ? /^mail-message\:/
+        : /^mailbox\:/,
       menuItemId: "message_display_action_menu",
     },
     { active: true, index: 1, type: "messageDisplay" },
@@ -343,7 +365,9 @@ add_task(async function test_message_display_action_menu_popup_window_mv3() {
       context: "message_display_action_menu",
     },
     {
-      pageUrl: /^mailbox\:/,
+      pageUrl: testWindow.messageBrowser.contentWindow.remoteReaderEnabled
+        ? /^mail-message\:/
+        : /^mailbox\:/,
       menuItemId: "message_display_action_menu",
     },
     { active: true, index: 0, type: "messageDisplay" },

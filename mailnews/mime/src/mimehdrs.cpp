@@ -482,20 +482,6 @@ int MimeHeaders_write_all_headers(MimeHeaders* hdrs, MimeDisplayOptions* opt,
     if (status < 0) return 0;
   }
 
-  char* charset = nullptr;
-  if (opt->format_out == nsMimeOutput::nsMimeMessageSaveAs) {
-    if (opt->override_charset)
-      charset = PL_strdup(opt->default_charset);
-    else {
-      char* contentType =
-          MimeHeaders_get(hdrs, HEADER_CONTENT_TYPE, false, false);
-      if (contentType)
-        charset = MimeHeaders_get_parameter(contentType, HEADER_PARM_CHARSET,
-                                            nullptr, nullptr);
-      PR_FREEIF(contentType);
-    }
-  }
-
   for (i = 0; i < hdrs->heads_size; i++) {
     char* head = hdrs->heads[i];
     char* end =
@@ -546,16 +532,6 @@ int MimeHeaders_write_all_headers(MimeHeaders* hdrs, MimeDisplayOptions* opt,
                                 name.LowerCaseEqualsLiteral("reply-to") ||
                                 name.LowerCaseEqualsLiteral("sender");
     MimeHeaders_convert_header_value(opt, hdr_value, convert_charset_only);
-    // if we're saving as html, we need to convert headers from utf8 to message
-    // charset, if any
-    if (opt->format_out == nsMimeOutput::nsMimeMessageSaveAs && charset) {
-      nsAutoCString convertedStr;
-      if (NS_SUCCEEDED(nsMsgI18NConvertFromUnicode(
-              nsDependentCString(charset), NS_ConvertUTF8toUTF16(hdr_value),
-              convertedStr))) {
-        hdr_value = convertedStr;
-      }
-    }
 
     if (attachment) {
       if (NS_FAILED(
@@ -571,7 +547,6 @@ int MimeHeaders_write_all_headers(MimeHeaders* hdrs, MimeDisplayOptions* opt,
     if (!wrote_any_p) wrote_any_p = (status > 0);
   }
   mimeEmitterAddAllHeaders(opt, hdrs->all_headers, hdrs->all_headers_fp);
-  PR_FREEIF(charset);
 
   return 1;
 }
@@ -619,6 +594,41 @@ char* mime_decode_filename(const char* name, const char* charset,
       nsDependentCString(name), charset, opt ? opt->default_charset : nullptr,
       opt ? opt->override_charset : false, result);
   return NS_SUCCEEDED(rv) ? PL_strdup(result.get()) : nullptr;
+}
+
+// Resolving a reference against a base costs time proportional to the length
+// of the base, so longer bases are ignored.
+static constexpr size_t kMaxBaseURLLength = 2048;
+
+// Returns the value of the header `name` if it can be used as a base URL.
+static char* get_base_url_header(MimeHeaders* hdrs, const char* name) {
+  char* value = MimeHeaders_get(hdrs, name, false, false);
+  if (!value) {
+    return nullptr;
+  }
+  // Whitespace isn't significant: it is assumed that any real whitespace in
+  // the URL has been encoded, and that the rest was inserted to wrap the lines
+  // of the header. Quotes are dropped as well.
+  char* out = value;
+  for (const char* in = value; *in; in++) {
+    if (!IS_SPACE(*in) && *in != '"') {
+      *out++ = *in;
+    }
+  }
+  *out = '\0';
+  if (out == value || size_t(out - value) > kMaxBaseURLLength) {
+    PR_Free(value);
+    return nullptr;
+  }
+  return value;
+}
+
+char* MimeHeaders_get_base_url(MimeHeaders* hdrs, bool use_location) {
+  char* value = get_base_url_header(hdrs, HEADER_CONTENT_BASE);
+  if (!value && use_location) {
+    value = get_base_url_header(hdrs, HEADER_CONTENT_LOCATION);
+  }
+  return value;
 }
 
 /* Pull the name out of some header or another.  Order is:

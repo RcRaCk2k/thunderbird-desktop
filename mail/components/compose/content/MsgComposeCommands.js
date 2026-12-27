@@ -134,7 +134,22 @@ var gSendLocked;
 var gContentChanged;
 var gSubjectChanged;
 var gAutoSaving;
+/**
+ * The running autosave, or null. Its promise settles once the autosave has
+ * completely finished, including the copy to the Drafts folder.
+ *
+ * @type {?{promise: Promise<void>, onProcessDone: function(): void}}
+ */
 var gAutoSavingInProgress;
+/**
+ * The delivery modes of the manual sends and saves being prepared, including
+ * one waiting for an autosave.
+ *
+ * @type {nsIMsgCompDeliverMode[]}
+ */
+var gPendingManualOperations;
+/** Whether a manual send or save is waiting for an autosave to finish. */
+var gWaitingForAutoSave;
 var gCurrentIdentity;
 var defaultSaveOperation;
 var gSendOperationInProgress;
@@ -421,6 +436,9 @@ function InitializeGlobalVariables() {
   gSendOperationInProgress = false;
   gSaveOperationInProgress = false;
   gAutoSaving = false;
+  gAutoSavingInProgress = null;
+  gPendingManualOperations = [];
+  gWaitingForAutoSave = false;
   gCloseWindowAfterSave = false;
   gManualAttachmentReminder = false;
   gDisableAttachmentReminder = false;
@@ -820,6 +838,9 @@ var stateListener = {
       // as changed, so that we won't lose the changes.
       gMsgCompose.bodyModified = true;
       gContentChanged = true;
+    }
+    if (gAutoSaving) {
+      gAutoSavingInProgress?.onProcessDone();
     }
     gAutoSaving = false;
     gCloseWindowAfterSave = false;
@@ -3120,10 +3141,14 @@ function DoCommandPrint() {
  * Locks/Unlocks the window widgets while a message is being saved/sent.
  * Locking means to disable all possible items in the window so that
  * the user can't click/activate anything.
+ * The window stays locked while a send or save waits for an autosave.
  *
  * @param {boolean} aDisable - true = lock the window. false = unlock the window.
  */
 function ToggleWindowLock(aDisable) {
+  if (!aDisable && gWaitingForAutoSave) {
+    return;
+  }
   if (aDisable) {
     // Save the active element so we can focus it again.
     ToggleWindowLock.activeElement = document.activeElement;
@@ -4139,7 +4164,10 @@ var attachmentWorker = new Worker(
 // run yet so we don't know.
 attachmentWorker.lastMessage = null;
 
+attachmentWorker.pendingRequests = [];
+
 attachmentWorker.onerror = function (event) {
+  attachmentWorker.pendingRequests.shift()?.([]);
   console.error(`Attachment Worker error: ${event.message}`, event);
 };
 
@@ -4150,6 +4178,7 @@ attachmentWorker.onerror = function (event) {
  *   an array of found keywords.
  */
 attachmentWorker.onmessage = function (event) {
+  attachmentWorker.pendingRequests.shift()?.(event.data);
   // Exit if keywords haven't changed.
   if (
     attachmentWorker.lastMessage &&
@@ -4170,13 +4199,7 @@ attachmentWorker.onmessage = function (event) {
  */
 attachmentWorker.findAttachmentKeywords = (data, keywordsInCsv) =>
   new Promise(resolve => {
-    attachmentWorker.addEventListener(
-      "message",
-      event => {
-        resolve(event.data);
-      },
-      { once: true }
-    );
+    attachmentWorker.pendingRequests.push(resolve);
     attachmentWorker.postMessage([data, keywordsInCsv]);
   });
 
@@ -4397,7 +4420,7 @@ async function addLinkPreview(url) {
             `link[rel='icon']:is(
                [sizes~='any'],
                [sizes~='196x196' i],
-               [sizes~='192x192' i]
+               [sizes~='192x192' i],
                [sizes~='180x180' i],
                [sizes~='128x128' i]
              )`
@@ -4406,6 +4429,9 @@ async function addLinkPreview(url) {
         alt = "";
         imgIsTouchIcon = Boolean(image);
       }
+      const imageURL = image && URL.parse(image, url);
+      image =
+        imageURL && /^https?:$/.test(imageURL.protocol) ? imageURL.href : null;
 
       // Grab our template and fill in the variables.
       const card = document
@@ -4496,7 +4522,7 @@ function onPasteOrDrop(e) {
       const url = dataTransfer.getData(type).split("\n")[0].trim();
       if (/^https?:\/\/\S+$/.test(url)) {
         e.preventDefault(); // We'll handle the pasting manually.
-        getBrowser().contentDocument.execCommand("insertHTML", false, url);
+        getBrowser().contentDocument.execCommand("insertText", false, url);
         addLinkPreview(url);
         return;
       }
@@ -5053,7 +5079,7 @@ async function ComposeStartup() {
   ToggleReturnReceipt(gMsgCompose.compFields.returnReceipt);
 
   if (params.bodyIsLink) {
-    let body = gMsgCompose.compFields.body;
+    const body = gMsgCompose.compFields.body;
     if (gMsgCompose.composeHTML) {
       let cleanBody;
       try {
@@ -5062,9 +5088,13 @@ async function ComposeStartup() {
         cleanBody = body;
       }
 
-      body = body.replace(/&/g, "&amp;");
-      gMsgCompose.compFields.body =
-        '<br /><a href="' + body + '">' + cleanBody + "</a><br />";
+      const escapeHTML = s =>
+        s
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;");
+      gMsgCompose.compFields.body = `<br /><a href="${escapeHTML(body)}">${escapeHTML(cleanBody)}</a><br />`;
     } else {
       gMsgCompose.compFields.body = "\n<" + body + ">\n";
     }
@@ -5082,18 +5112,35 @@ async function ComposeStartup() {
   );
   // If any of the pre-loaded attachments is a cloudFile, this is most probably a
   // re-opened draft. Restore the cloudFile information.
+  const isDraftOrTemplate = [
+    Ci.nsIMsgCompType.Draft,
+    Ci.nsIMsgCompType.Template,
+    Ci.nsIMsgCompType.EditTemplate,
+  ].includes(gComposeType);
   for (const attachmentItem of addedAttachmentItems) {
     if (
+      isDraftOrTemplate &&
       attachmentItem.attachment.sendViaCloud &&
       attachmentItem.attachment.contentLocation &&
       attachmentItem.attachment.cloudFileAccountKey &&
       attachmentItem.attachment.cloudPartHeaderData
     ) {
-      const byteString = atob(attachmentItem.attachment.cloudPartHeaderData);
-      const uploadFromDraft = JSON.parse(
-        MailStringUtils.byteStringToString(byteString)
-      );
-      if (uploadFromDraft && uploadFromDraft.path && uploadFromDraft.name) {
+      let uploadFromDraft;
+      try {
+        uploadFromDraft = JSON.parse(
+          MailStringUtils.byteStringToString(
+            atob(attachmentItem.attachment.cloudPartHeaderData)
+          )
+        );
+      } catch (e) {
+        console.warn(`Invalid cloudFile data in draft: ${e.message}`);
+      }
+      // Only accept plain local paths: no UNC, Win32 file or device namespace.
+      const isLocalPath =
+        typeof uploadFromDraft?.path == "string" &&
+        !/^[\\/]{2}/.test(uploadFromDraft.path) &&
+        PathUtils.isAbsolute(uploadFromDraft.path);
+      if (isLocalPath && uploadFromDraft.name) {
         let cloudFileUpload;
         const cloudFileAccount = cloudFileAccounts.getAccount(
           attachmentItem.attachment.cloudFileAccountKey
@@ -6167,11 +6214,168 @@ function SetComposeDetails(newValues) {
 }
 
 /**
- * Handles message sending operations.
+ * Checks whether a send or save, including an autosave, is in progress, from
+ * its preparation until the backend has finished.
+ *
+ * @returns {boolean} True if an operation is being prepared, waits for an
+ *   autosave, or is still running in the backend.
+ */
+function isSendOrSaveInProgress() {
+  return (
+    gSendOperationInProgress ||
+    gSaveOperationInProgress ||
+    !!gAutoSavingInProgress ||
+    !!gPendingManualOperations.length
+  );
+}
+
+/**
+ * Runs an autosave and sets `gAutoSavingInProgress` until the autosave has
+ * finished, so that a manual send or save can wait for it.
+ *
+ * @returns {Promise<boolean>} Whether the backend accepted the message.
+ */
+async function runTrackedAutoSave() {
+  // The autosave has finished once the backend call has returned and, if
+  // the backend accepted the message, ComposeProcessDone has arrived. A
+  // failure is reported before the call returns, possibly more than once.
+  const { promise, resolve } = Promise.withResolvers();
+  let isAccepted = false;
+  let hasReturned = false;
+  let isProcessDone = false;
+  let finishTimer;
+  const settle = () => {
+    clearTimeout(finishTimer);
+    resolve();
+    if (gAutoSavingInProgress == autoSave) {
+      gAutoSavingInProgress = null;
+    }
+  };
+  const autoSave = {
+    promise,
+    onProcessDone() {
+      isProcessDone = true;
+      if (hasReturned) {
+        settle();
+      }
+    },
+  };
+
+  gAutoSavingInProgress = autoSave;
+  try {
+    isAccepted = await PrepareAndSendMessage(
+      Ci.nsIMsgCompDeliverMode.AutoSaveAsDraft
+    );
+  } finally {
+    hasReturned = true;
+    if (!isAccepted || isProcessDone) {
+      settle();
+    } else {
+      // Release a waiting operation if a replacement sender never notifies
+      // the listeners. The default sender notifies right after returning.
+      // A sender that notifies later still overlaps with the next operation.
+      // That was also the case before operations waited for an autosave.
+      const finishTimeoutMs = 5000;
+      finishTimer = setTimeout(() => {
+        console.warn("Autosave did not finish; no longer waiting for it");
+        // The draft may not have been saved.
+        gMsgCompose.bodyModified = true;
+        gContentChanged = true;
+        gCloseWindowAfterSave = false;
+        settle();
+      }, finishTimeoutMs);
+    }
+  }
+  return isAccepted;
+}
+
+/**
+ * Handles message sending operations. A manual send or save waits until a
+ * running autosave has finished, as both share the compose fields and the
+ * backend send state. Only one may wait; another one fails. An autosave is
+ * skipped while another operation is pending.
  *
  * @param {nsIMsgCompDeliverMode} msgType - The delivery mode of the operation.
+ * @returns {Promise<boolean>} Whether the backend accepted the message. False
+ *   if the operation was skipped or failed before that.
  */
 async function GenericSendMessage(msgType) {
+  if (msgType == Ci.nsIMsgCompDeliverMode.AutoSaveAsDraft) {
+    if (gAutoSavingInProgress || gPendingManualOperations.length) {
+      return false;
+    }
+    return runTrackedAutoSave();
+  }
+
+  if (gWaitingForAutoSave) {
+    const exception = new Error(
+      "Another send or save is already waiting for an autosave"
+    );
+    console.warn(`Send FAILED; ${exception.message}`);
+    window.dispatchEvent(
+      new CustomEvent("compose-prepare-message-start", {
+        detail: { msgType },
+      })
+    );
+    // The running autosave hasn't completed its preparation yet. Its
+    // listeners tell this completion apart from its own by msgType.
+    window.dispatchEvent(
+      new CustomEvent("compose-prepare-message-completed", {
+        detail: { msgType, exception },
+      })
+    );
+    return false;
+  }
+
+  gPendingManualOperations.push(msgType);
+  let savedReferences = null;
+  try {
+    if (gAutoSavingInProgress) {
+      ToggleWindowLock(true);
+      gWaitingForAutoSave = true;
+      try {
+        await gAutoSavingInProgress.promise;
+      } finally {
+        gWaitingForAutoSave = false;
+        ToggleWindowLock(false);
+      }
+      if (window.closed) {
+        return false;
+      }
+    }
+    if (
+      msgType == Ci.nsIMsgCompDeliverMode.SaveAsTemplate &&
+      gMsgCompose?.compFields
+    ) {
+      // Clear References header. When we use the template, we don't want that
+      // header, yet, "edit as new message" maintains it. So we need to clear
+      // it when saving the template.
+      // Note: The In-Reply-To header is the last entry in the references header,
+      // so it will get cleared as well.
+      savedReferences = gMsgCompose.compFields.references;
+      gMsgCompose.compFields.references = null;
+    }
+    const isAccepted = await PrepareAndSendMessage(msgType);
+    return isAccepted;
+  } finally {
+    gPendingManualOperations.splice(
+      gPendingManualOperations.indexOf(msgType),
+      1
+    );
+    if (savedReferences && gMsgCompose?.compFields) {
+      gMsgCompose.compFields.references = savedReferences;
+    }
+  }
+}
+
+/**
+ * Prepares the message and hands it over to the backend. This should ONLY be
+ * called from GenericSendMessage.
+ *
+ * @param {nsIMsgCompDeliverMode} msgType - The delivery mode of the operation.
+ * @returns {Promise<boolean>} Whether the backend accepted the message.
+ */
+async function PrepareAndSendMessage(msgType) {
   const msgCompFields = GetComposeDetails();
 
   // Some other msgCompFields have already been updated instantly in their
@@ -6463,38 +6667,41 @@ async function GenericSendMessage(msgType) {
       }
     }
 
-    await CompleteGenericSendMessage(msgType);
-    window.dispatchEvent(new CustomEvent("compose-prepare-message-completed"));
+    if (window.closed) {
+      throw new Error("Send aborted: the compose window was closed");
+    }
+    const isAccepted = await CompleteGenericSendMessage(msgType);
+    window.dispatchEvent(
+      new CustomEvent("compose-prepare-message-completed", {
+        detail: { msgType },
+      })
+    );
+    return !!isAccepted;
   } catch (ex) {
     console.warn(`Send FAILED; ${ex.message}`, ex);
     window.dispatchEvent(
       new CustomEvent("compose-prepare-message-completed", {
-        detail: { exception: ex },
+        detail: { msgType, exception: ex },
       })
     );
+    return false;
   }
 }
 
 /**
  * Finishes message sending. This should ONLY be called directly from
- * GenericSendMessage. This is a separate function so that it can be easily mocked
- * in tests.
+ * PrepareAndSendMessage. This is a separate function so that it can be easily
+ * mocked in tests.
  *
  * @param {nsIMsgCompDeliverMode} msgType - The delivery mode of the operation.
+ * @returns {Promise<boolean>} Whether the backend accepted the message.
  */
 async function CompleteGenericSendMessage(msgType) {
   // hook for extra compose pre-processing
   Services.obs.notifyObservers(window, "mail:composeOnSend");
 
   gAutoSaving = msgType == Ci.nsIMsgCompDeliverMode.AutoSaveAsDraft;
-  if (gAutoSaving && gAutoSavingInProgress) {
-    return;
-  }
   try {
-    if (gAutoSaving) {
-      gAutoSavingInProgress = true;
-    }
-
     if (!gSelectedTechnologyIsPGP) {
       gMsgCompose.compFields.composeSecure.requireEncryptMessage =
         gSendEncrypted;
@@ -6505,7 +6712,7 @@ async function CompleteGenericSendMessage(msgType) {
     if (gSelectedTechnologyIsPGP) {
       if (!(await Enigmail.msg.onSendOpenPGP(msgType))) {
         Enigmail.msg.resetUpdatedFields();
-        return;
+        return false;
       }
     }
 
@@ -6522,7 +6729,7 @@ async function CompleteGenericSendMessage(msgType) {
         );
         if (keyData) {
           keyData =
-            " " + keyData.replace(/(.{72})/g, "$1\r\n ").replace(/\r\n $/, "");
+            " " + keyData.replace(/(.{76})/g, "$1\r\n ").replace(/\r\n $/, "");
           gMsgCompose.compFields.setHeader(
             "Autocrypt",
             "addr=" + fromMail + "; keydata=\r\n" + keyData
@@ -6591,14 +6798,10 @@ async function CompleteGenericSendMessage(msgType) {
     ToggleWindowLock(false);
     if (ex?.result == Cr.NS_ERROR_ABORT) {
       // The user cancelled the send; this is not an error.
-      return;
+      return false;
     }
     console.warn(`GenericSendMessage FAILED: ${ex.message}`, ex);
-    return;
-  } finally {
-    if (gAutoSaving) {
-      gAutoSavingInProgress = false;
-    }
+    return false;
   }
 
   if (
@@ -6640,6 +6843,7 @@ async function CompleteGenericSendMessage(msgType) {
     await progressListener.waitForStop();
     window.close();
   }
+  return true;
 }
 
 /**
@@ -7254,23 +7458,8 @@ async function SaveAsTemplate() {
   gEditingDraft = false;
 
   await pillifyRecipients();
-  let savedReferences = null;
-  if (gMsgCompose && gMsgCompose.compFields) {
-    // Clear References header. When we use the template, we don't want that
-    // header, yet, "edit as new message" maintains it. So we need to clear
-    // it when saving the template.
-    // Note: The In-Reply-To header is the last entry in the references header,
-    // so it will get cleared as well.
-    savedReferences = gMsgCompose.compFields.references;
-    gMsgCompose.compFields.references = null;
-  }
-
   await GenericSendMessage(Ci.nsIMsgCompDeliverMode.SaveAsTemplate);
   defaultSaveOperation = "template";
-
-  if (savedReferences) {
-    gMsgCompose.compFields.references = savedReferences;
-  }
 }
 
 // Sets the additional FCC, in addition to the default FCC.
@@ -7759,7 +7948,7 @@ async function updateLanguageInStatusBar(dictionaries) {
   }
 
   languageStatusButton.hidden = false;
-  const listFormat = new Intl.ListFormat(Services.locale.appLocalesAsBCP47, {
+  const listFormat = new Intl.ListFormat(Services.locale.appLocales, {
     type: "conjunction",
     style: "short",
   });
@@ -8000,13 +8189,21 @@ function ComposeCanClose() {
 
   // Do this early, so ldap sessions have a better chance to
   // cleanup after themselves.
-  if (gSendOperationInProgress || gSaveOperationInProgress) {
+  if (isSendOrSaveInProgress()) {
     const brandBundle = document.getElementById("brandBundle");
     const brandShortName = brandBundle.getString("brandShortName");
-    const promptTitle = gSendOperationInProgress
+    const sendModes = [
+      Ci.nsIMsgCompDeliverMode.Now,
+      Ci.nsIMsgCompDeliverMode.Later,
+      Ci.nsIMsgCompDeliverMode.Background,
+    ];
+    const isSending =
+      gSendOperationInProgress ||
+      gPendingManualOperations.some(msgType => sendModes.includes(msgType));
+    const promptTitle = isSending
       ? lazy.l10n.formatValueSync("compose-quit-sending-title")
       : lazy.l10n.formatValueSync("compose-quit-saving-title");
-    const promptMsg = gSendOperationInProgress
+    const promptMsg = isSending
       ? lazy.l10n.formatValueSync("compose-quit-sending-prompt", {
           brand: brandShortName,
         })
@@ -8030,7 +8227,8 @@ function ComposeCanClose() {
     );
 
     if (result == 1) {
-      gMsgCompose.abort();
+      gMsgCompose.messageSend?.abort();
+      gMsgCompose.progress?.closeProgressDialog(true);
       return true;
     }
     return false;
@@ -8052,9 +8250,9 @@ function ComposeCanClose() {
     );
     let draftsFolderName =
       messengerBundle.GetStringFromName("draftsFolderName");
-    if (gCurrentIdentity.fccFolderURI) {
+    if (gCurrentIdentity.draftsFolderURI) {
       const draftsFolder = MailUtils.getExistingFolder(
-        gCurrentIdentity.fccFolderURI
+        gCurrentIdentity.draftsFolderURI
       );
       if (draftsFolder) {
         draftsFolderName = draftsFolder.localizedName;
@@ -8087,9 +8285,13 @@ function ComposeCanClose() {
         // ourselves, the toolkit code that keeps track of the open windows
         // gets off by one and the app can close unexpectedly on os's that
         // shutdown the app when the last window is closed.
-        GenericSendMessage(Ci.nsIMsgCompDeliverMode.AutoSaveAsDraft).catch(
-          console.error
-        );
+        GenericSendMessage(Ci.nsIMsgCompDeliverMode.AutoSaveAsDraft)
+          .catch(console.error)
+          .then(isAccepted => {
+            if (!isAccepted) {
+              gCloseWindowAfterSave = false;
+            }
+          });
         return false;
       case 1: // Cancel
         return false;
@@ -8112,33 +8314,31 @@ function ComposeCanClose() {
 
 function RemoveDraft() {
   try {
-    var draftUri = gMsgCompose.compFields.draftId;
-    var msgKey = draftUri.substr(draftUri.indexOf("#") + 1);
+    const draftUri = gMsgCompose.compFields.draftId;
+    const msgKey = draftUri.substr(draftUri.indexOf("#") + 1);
     const folder = MailUtils.getExistingFolder(gMsgCompose.savedFolderURI);
-    if (!folder) {
+    // The key only identifies the draft in the folder it was saved to. The
+    // nearest Drafts or Templates folder decides whether it holds drafts.
+    if (
+      !(
+        folder?.getNearestFlags(
+          Ci.nsMsgFolderFlags.Drafts | Ci.nsMsgFolderFlags.Templates
+        ) & Ci.nsMsgFolderFlags.Drafts
+      ) ||
+      folder.generateMessageURI(msgKey) != draftUri
+    ) {
       return;
     }
-    try {
-      if (folder.getFlag(Ci.nsMsgFolderFlags.Drafts)) {
-        const msgHdr = folder.getMsgHdr(msgKey);
-        if (!msgHdr) {
-          throw new Error(`No draft for key=${msgKey}`);
-        }
-        folder.deleteMessages([msgHdr], false, true, false, null, false);
-      }
-    } catch (ex) {
-      // couldn't find header - perhaps an imap folder.
-      var imapFolder = folder.QueryInterface(Ci.nsIMsgImapMailFolder);
-      if (imapFolder) {
-        imapFolder.storeImapFlags(
-          Ci.nsMsgFolderFlags.Expunged,
-          true,
-          [msgKey],
-          null
-        );
-      }
+    // The header may legitimately be missing, e.g. if an IMAP folder isn't
+    // up to date. Leave the draft alone then.
+    if (!folder.msgDatabase.containsKey(msgKey)) {
+      return;
     }
-  } catch (ex) {}
+    const msgHdr = folder.getMsgHdr(msgKey);
+    folder.deleteMessages([msgHdr], false, true, false, null, false);
+  } catch (ex) {
+    console.warn("Removing the autosaved draft failed", ex);
+  }
 }
 
 function SetContentAndBodyAsUnmodified() {
@@ -10474,6 +10674,15 @@ var envelopeDragObserver = {
                 this.isNotDraggingOnlyImages(event.dataTransfer) ||
                 !gMsgCompose.composeHTML)
           );
+      } else if (
+        event.dataTransfer.mozTypesAt(0).contains("application/x-moz-file")
+      ) {
+        // Refuse native files that cannot be attached, such as directories.
+        // Cancel the event so that the editor does not handle the drop, and
+        // set `dropEffect` to show that dropping is not allowed.
+        event.preventDefault();
+        event.stopPropagation();
+        event.dataTransfer.dropEffect = "none";
       }
     }
 
@@ -10956,8 +11165,7 @@ async function AutoSave() {
   if (
     gMsgCompose.editor &&
     (gContentChanged || gMsgCompose.bodyModified) &&
-    !gSendOperationInProgress &&
-    !gSaveOperationInProgress
+    !isSendOrSaveInProgress()
   ) {
     try {
       await GenericSendMessage(Ci.nsIMsgCompDeliverMode.AutoSaveAsDraft);
@@ -11048,47 +11256,29 @@ var gAttachmentNotifier = {
     ).data;
     const mailBody = getBrowser().contentDocument.querySelector("body");
 
-    // We use a new document and import the body into it. We do that to avoid
-    // loading images that were previously blocked. Content policy of the newly
-    // created data document will block the loads. Details: Bug 1409458 comment #22.
-    const newDoc = getBrowser().contentDocument.implementation.createDocument(
-      "",
-      "",
-      null
+    // We collect the text of the body without copying or modifying it.
+    // Don't check quoted text from reply (<span _moz_quote="true"> in
+    // plaintext composition) or the signature (html compose mode).
+    const walker = mailBody.ownerDocument.createTreeWalker(
+      mailBody,
+      NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT,
+      node =>
+        node.matches?.("blockquote, span[_moz_quote], .moz-signature")
+          ? NodeFilter.FILTER_REJECT
+          : NodeFilter.FILTER_ACCEPT
     );
-    const mailBodyNode = newDoc.importNode(mailBody, true);
-
-    // Don't check quoted text from reply.
-    const blockquotes = mailBodyNode.getElementsByTagName("blockquote");
-    for (let i = blockquotes.length - 1; i >= 0; i--) {
-      blockquotes[i].remove();
-    }
-
-    // For plaintext composition the quotes we need to find and exclude are
-    // <span _moz_quote="true">.
-    const spans = mailBodyNode.querySelectorAll("span[_moz_quote]");
-    for (let i = spans.length - 1; i >= 0; i--) {
-      spans[i].remove();
-    }
-
-    // Ignore signature (html compose mode).
-    const sigs = mailBodyNode.getElementsByClassName("moz-signature");
-    for (let i = sigs.length - 1; i >= 0; i--) {
-      sigs[i].remove();
-    }
-
-    // Replace brs with line breaks so node.textContent won't pull foo<br>bar
-    // together to foobar.
-    const brs = mailBodyNode.getElementsByTagName("br");
-    for (let i = brs.length - 1; i >= 0; i--) {
-      brs[i].parentNode.replaceChild(
-        mailBodyNode.ownerDocument.createTextNode("\n"),
-        brs[i]
-      );
+    let mailData = "";
+    while (walker.nextNode()) {
+      const node = walker.currentNode;
+      if (node.nodeType == Node.TEXT_NODE) {
+        mailData += node.data;
+      } else if (node.localName == "br") {
+        // Replace brs with line breaks so foo<br>bar isn't pulled together.
+        mailData += "\n";
+      }
     }
 
     // Ignore signature (plain text compose mode).
-    let mailData = mailBodyNode.textContent;
     const sigIndex = mailData.indexOf("-- \n");
     if (sigIndex > 0) {
       mailData = mailData.substring(0, sigIndex);

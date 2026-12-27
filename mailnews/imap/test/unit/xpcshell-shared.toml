@@ -4,6 +4,8 @@
 
 ["test_autosync_date_constraints.js"]
 
+["test_autosync_keepsDatabase.js"]
+
 ["test_autosync_stops.js"]
 environment = [
   "MOZ_LOG=IMAPAutoSync:4",
@@ -32,6 +34,8 @@ tags = ["compact"]
 
 ["test_filterCustomHeaders.js"]
 
+["test_filterFolderDeleted.js"]
+
 ["test_filterNeedsBody.js"]
 
 ["test_folderNamesImap.js"]
@@ -47,9 +51,15 @@ tags = ["foldernames"]
 
 ["test_gmailOfflineMsgStore.js"]
 
+["test_gmailStoreArgFormat.js"]
+
 ["test_ignoreSubscription.js"]
 
+["test_imapAccountKeyHeader.js"]
+
 ["test_imapAlertRepeated.js"]
+
+["test_imapAttachmentDeleteFailure.js"]
 
 ["test_imapAttachmentSaves.js"]
 
@@ -58,6 +68,8 @@ tags = ["foldernames"]
 ["test_imapAutoSync.js"]
 
 ["test_imapBiff.js"]
+
+["test_imapBulkDownload.js"]
 
 ["test_imapChunks.js"]
 
@@ -68,6 +80,8 @@ tags = ["foldernames"]
 ["test_imapContentLength.js"]
 
 ["test_imapCopyTimeout.js"]
+
+["test_imapCopyToLocalXMozillaHeaders.js"]
 
 ["test_imapCramMD5NoChallenge.js"]
 
@@ -80,6 +94,8 @@ tags = ["foldernames"]
 ["test_imapFilterActions.js"]
 
 ["test_imapFilterActionsPostplugin.js"]
+
+["test_imapFilterCopyClosedDB.js"]
 
 ["test_imapFilterCopyFailure.js"]
 
@@ -103,12 +119,16 @@ tags = ["foldernames"]
 
 ["test_imapIDNoParenGroup.js"]
 
+["test_imapIgnoreMozillaHeaders.js"]
+
 ["test_imapImportEml.js"]
 prefs = ["mail.server.default.autosync_offline_stores=false"]
 support-files = [
   "data/bug500479-bare-newlines.eml",
   "data/bug500479-invalid-header.eml",
 ]
+
+["test_imapKeywordsHeader.js"]
 
 ["test_imapLongLine.js"]
 
@@ -157,6 +177,8 @@ prefs = ["mail.server.default.autosync_offline_stores=false"]
 
 ["test_imapSearch.js"]
 
+["test_imapSearchLiteral.js"]
+
 ["test_imapSelectFailedMyRights.js"]
 
 ["test_imapStartTLS.js"]
@@ -176,6 +198,8 @@ prefs = ["mail.server.default.autosync_offline_stores=false"]
 ["test_imapUrlFolderPath.js"]
 
 ["test_imapUrlMessageIds.js"]
+
+["test_imapUrlSearchCriteria.js"]
 
 ["test_imapVirtualFolderReuse.js"]
 
@@ -231,6 +255,8 @@ tags = ["compact"]
 
 ["test_saveImapDraft.js"]
 
+["test_saveImapDraftReplace.js"]
+
 ["test_starttlsFailure.js"]
 
 ["test_stopMovingToLocalFolder.js"]
@@ -244,6 +270,8 @@ tags = ["compact"]
 ["test_subscribeWithSubfolder.js"]
 
 ["test_syncChanges.js"]
+
+["test_trashSpecialUse.js"]
 
 ["test_trustSpamAssassin.js"]
 

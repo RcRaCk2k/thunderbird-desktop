@@ -1,0 +1,78 @@
+[
+  {
+    "namespace": "manifest",
+    "types": [
+      {
+        "$extend": "WebExtensionManifest",
+        "properties": {
+          "message_display_scripts": {
+            "permissions": ["messagesModify"]
+          }
+        }
+      }
+    ]
+  },
+  {
+    "namespace": "messageDisplayScripts",
+    "examples": [
+      {
+        "text": "The following example registers a message display script, which looks for links showing a URL as text but linking to a different host. The background script shows the number of such links as badge of the message display action button of the tab:"
+      },
+      {
+        "code": "includes/messageDisplayScripts/example.js"
+      },
+      {
+        "code": "includes/messageDisplayScripts/link-check.js"
+      },
+      {
+        "note": "The badge requires the <var>message_display_action</var> key in the manifest."
+      },
+      {
+        "note": "The <permission>messagesModify</permission> permission is required."
+      }
+    ],
+    "types": [
+      {
+        "id": "RegisteredMessageDisplayScriptOptions",
+        "properties": {
+          "runAt": {
+            "enums": {
+              "document_start": {
+                "annotations": [
+                  {
+                    "text": "Inject the script after the document is created, but before any other content is loaded."
+                  }
+                ]
+              },
+              "document_end": {
+                "annotations": [
+                  {
+                    "text": "Inject the script after the DOM is complete, but before subresources like images and frames have loaded."
+                  }
+                ]
+              },
+              "document_idle": {
+                "annotations": [
+                  {
+                    "text": "Inject the script after the page is fully loaded. This is the default."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    ],
+    "functions": [
+      {
+        "name": "register",
+        "annotations": [
+          {
+            "max_manifest_version": 2,
+            "note": "Registered scripts will only be applied to newly opened messages. To apply the script to already open messages, manually inject your script by calling $(ref:tabs.executeScript) for each of the open <var>messageDisplay</var> tabs."
+          }
+        ]
+      }
+    ]
+  }
+]
