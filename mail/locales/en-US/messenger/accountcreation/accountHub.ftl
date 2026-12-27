@@ -172,6 +172,15 @@ account-hub-exchange-type-username = Username
 
 account-hub-exchange-type-username-hint = Typically your email address or Active Directory UPN.
 
+# Dropdown offered when OAuth2 is selected and the account already has a sign-in
+# for the same provider. Picking one reuses that account's OAuth token instead
+# of signing in again — handy for a shared mailbox.
+account-hub-exchange-type-existing-connection = Reuse sign-in from an existing account
+
+# The first entry of the "Reuse sign-in" dropdown: keep entering a username by hand.
+account-hub-exchange-type-existing-connection-none =
+    .label = Enter a username
+
 account-hub-exchange-type-authentication = Authentication Method
 
 # Checkbox that can be unchecked to use a custom OAuth config.
@@ -355,6 +364,13 @@ address-book-add-ldap-button = Add LDAP Address Book
 
 address-book-add-ldap-description = Connect to a remote LDAP address book
 
+address-book-add-graph-icon =
+    .alt = Add a Microsoft Graph address book
+
+address-book-add-graph-button = Add Microsoft Graph Address Book
+
+address-book-add-graph-description = Connect to a Microsoft Graph address book
+
 # $addressBooks (Number) - The number of address books that can be synced from existing accounts.
 account-hub-address-book-sync-books-data =
   { $addressBooks ->
@@ -432,6 +448,14 @@ account-hub-address-book-login-simple-label =
 account-hub-address-book-search-label = Search filter
 
 account-hub-simple-configuration-button = Simple Configuration
+
+# Graph Address Book Form Labels
+account-hub-graph-form = Connect to a Microsoft 365 address book
+account-hub-address-book-graph-endpointuri-label = Microsoft Graph URI
+account-hub-address-book-graph-endpointuri-error-text = Please enter a valid URI
+account-hub-address-book-graph-username-label = Username
+account-hub-address-book-graph-username-error-text = Please enter a username
+account-hub-address-book-graph-creation-error = An error occurred creating the Microsoft Graph account.
 
 address-book-finding-remote-address-books = Searching for address books…
 

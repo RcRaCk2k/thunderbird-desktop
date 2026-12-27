@@ -33,10 +33,6 @@
 #  include "morkNodeMap.h"
 #endif
 
-#ifndef _MORKPROBEMAP_
-#  include "morkProbeMap.h"
-#endif
-
 #ifndef _MORKBEAD_
 #  include "morkBead.h"
 #endif
@@ -73,9 +69,7 @@ class nsIMdbTable;
 #define morkTable_kRewriteBit ((mork_u1)(1 << 3)) /* must rewrite all rows */
 #define morkTable_kNewMetaBit ((mork_u1)(1 << 4)) /* new table meta row */
 
-class morkTable : public morkObject, public morkLink, public nsIMdbTable {
-  // NOTE the morkLink base is for morkRowSpace::mRowSpace_TablesByPriority
-
+class morkTable : public morkObject, public nsIMdbTable {
   // public: // slots inherited from morkObject (meant to inform only)
   // nsIMdbHeap*    mNode_Heap;
 
@@ -96,7 +90,6 @@ class morkTable : public morkObject, public morkLink, public nsIMdbTable {
  public:  // bead color setter & getter replace obsolete member mTable_Id:
   NS_DECL_ISUPPORTS_INHERITED
   mork_tid TableId() const { return mBead_Color; }
-  void SetTableId(mork_tid inTid) { mBead_Color = inTid; }
 
   // we override these so we use xpcom ref-counting semantics.
 #ifndef _MSC_VER
@@ -115,45 +108,17 @@ class morkTable : public morkObject, public morkLink, public nsIMdbTable {
  public:
   // { ===== begin nsIMdbCollection methods =====
   // { ----- begin attribute methods -----
-  NS_IMETHOD GetSeed(nsIMdbEnv* ev,
-                     mdb_seed* outSeed) override;  // member change count
   NS_IMETHOD GetCount(nsIMdbEnv* ev,
                       mdb_count* outCount) override;  // member count
-
-  NS_IMETHOD GetPort(nsIMdbEnv* ev,
-                     nsIMdbPort** acqPort) override;  // collection container
   // } ----- end attribute methods -----
-
-  // { ----- begin cursor methods -----
-  NS_IMETHOD GetCursor(     // make a cursor starting iter at inMemberPos
-      nsIMdbEnv* ev,        // context
-      mdb_pos inMemberPos,  // zero-based ordinal pos of member in collection
-      nsIMdbCursor** acqCursor) override;  // acquire new cursor instance
-  // } ----- end cursor methods -----
 
   // { ----- begin ID methods -----
   NS_IMETHOD GetOid(nsIMdbEnv* ev,
                     mdbOid* outOid) override;  // read object identity
-  NS_IMETHOD BecomeContent(nsIMdbEnv* ev,
-                           const mdbOid* inOid) override;  // exchange content
   // } ----- end ID methods -----
 
-  // { ----- begin activity dropping methods -----
-  NS_IMETHOD DropActivity(  // tell collection usage no longer expected
-      nsIMdbEnv* ev) override;
-  // } ----- end activity dropping methods -----
-
   // } ===== end nsIMdbCollection methods =====
-  NS_IMETHOD SetTablePriority(nsIMdbEnv* ev, mdb_priority inPrio) override;
-  NS_IMETHOD GetTablePriority(nsIMdbEnv* ev, mdb_priority* outPrio) override;
-
-  NS_IMETHOD GetTableBeVerbose(nsIMdbEnv* ev, mdb_bool* outBeVerbose) override;
-  NS_IMETHOD SetTableBeVerbose(nsIMdbEnv* ev, mdb_bool inBeVerbose) override;
-
-  NS_IMETHOD GetTableIsUnique(nsIMdbEnv* ev, mdb_bool* outIsUnique) override;
-
   NS_IMETHOD GetTableKind(nsIMdbEnv* ev, mdb_kind* outTableKind) override;
-  NS_IMETHOD GetRowScope(nsIMdbEnv* ev, mdb_scope* outRowScope) override;
 
   NS_IMETHOD GetMetaRow(
       nsIMdbEnv* ev,                       // context
@@ -200,27 +165,13 @@ class morkTable : public morkObject, public morkLink, public nsIMdbTable {
       mdb_pos inRowPos,          // zero-based ordinal position of row in table
       mdbOid* outOid) override;  // row oid at the specified position
 
-  NS_IMETHOD OidToPos(            // test for the table position of a row member
-      nsIMdbEnv* ev,              // context
-      const mdbOid* inOid,        // row to find in table
-      mdb_pos* outPos) override;  // zero-based ordinal position of row in table
-
   NS_IMETHOD PosToRow(   // test for the table position of a row member
       nsIMdbEnv* ev,     // context
       mdb_pos inRowPos,  // zero-based ordinal position of row in table
       nsIMdbRow** acqRow) override;  // acquire row at table position inRowPos
-
-  NS_IMETHOD RowToPos(            // test for the table position of a row member
-      nsIMdbEnv* ev,              // context
-      nsIMdbRow* ioRow,           // row to find in table
-      mdb_pos* outPos) override;  // zero-based ordinal position of row in table
   // } ----- end row position methods -----
 
   // { ----- begin oid set methods -----
-  NS_IMETHOD AddOid(  // make sure the row with inOid is a table member
-      nsIMdbEnv* ev,  // context
-      const mdbOid* inOid) override;  // row to ensure membership in table
-
   NS_IMETHOD HasOid(        // test for the table position of a row member
       nsIMdbEnv* ev,        // context
       const mdbOid* inOid,  // row to find in table
@@ -232,20 +183,9 @@ class morkTable : public morkObject, public morkLink, public nsIMdbTable {
   // } ----- end oid set methods -----
 
   // { ----- begin row set methods -----
-  NS_IMETHOD NewRow(  // create a new row instance in table
-      nsIMdbEnv* ev,  // context
-      mdbOid*
-          ioOid,  // please use minus one (unbound) rowId for db-assigned IDs
-      nsIMdbRow** acqRow) override;  // create new row
-
   NS_IMETHOD AddRow(  // make sure the row with inOid is a table member
       nsIMdbEnv* ev,  // context
       nsIMdbRow* ioRow) override;  // row to ensure membership in table
-
-  NS_IMETHOD HasRow(     // test for the table position of a row member
-      nsIMdbEnv* ev,     // context
-      nsIMdbRow* ioRow,  // row to find in table
-      mdb_bool* outHasRow) override;  // whether row is a table member
 
   NS_IMETHOD CutRow(  // make sure the row with inOid is not a member
       nsIMdbEnv* ev,  // context
@@ -255,116 +195,8 @@ class morkTable : public morkObject, public morkLink, public nsIMdbTable {
       nsIMdbEnv* ev) override;  // context
   // } ----- end row set methods -----
 
-  // { ----- begin hinting methods -----
-  NS_IMETHOD SearchColumnsHint(  // advise re future expected search cols
-      nsIMdbEnv* ev,             // context
-      const mdbColumnSet* inColumnSet)
-      override;  // columns likely to be searched
-
-  NS_IMETHOD SortColumnsHint(  // advise re future expected sort columns
-      nsIMdbEnv* ev,           // context
-      const mdbColumnSet* inColumnSet)
-      override;  // columns for likely sort requests
-
-  NS_IMETHOD StartBatchChangeHint(    // advise before many adds and cuts
-      nsIMdbEnv* ev,                  // context
-      const void* inLabel) override;  // intend unique address to match end call
-  // If batch starts nest by virtue of nesting calls in the stack, then
-  // the address of a local variable makes a good batch start label that
-  // can be used at batch end time, and such addresses remain unique.
-
-  NS_IMETHOD EndBatchChangeHint(      // advise before many adds and cuts
-      nsIMdbEnv* ev,                  // context
-      const void* inLabel) override;  // label matching start label
-  // Suppose a table is maintaining one or many sort orders for a table,
-  // so that every row added to the table must be inserted in each sort,
-  // and every row cut must be removed from each sort.  If a db client
-  // intends to make many such changes before needing any information
-  // about the order or positions of rows inside a table, then a client
-  // might tell the table to start batch changes in order to disable
-  // sorting of rows for the interim.  Presumably a table will then do
-  // a full sort of all rows at need when the batch changes end, or when
-  // a surprise request occurs for row position during batch changes.
-  // } ----- end hinting methods -----
-
-  // { ----- begin searching methods -----
-  NS_IMETHOD FindRowMatches(  // search variable number of sorted cols
-      nsIMdbEnv* ev,          // context
-      const mdbYarn*
-          inPrefix,  // content to find as prefix in row's column cell
-      nsIMdbTableRowCursor** acqCursor) override;  // set of matching rows
-
-  NS_IMETHOD GetSearchColumns(  // query columns used by FindRowMatches()
-      nsIMdbEnv* ev,            // context
-      mdb_count* outCount,      // context
-      mdbColumnSet* outColSet)
-      override;  // caller supplied space to put columns
-  // GetSearchColumns() returns the columns actually searched when the
-  // FindRowMatches() method is called.  No more than mColumnSet_Count
-  // slots of mColumnSet_Columns will be written, since mColumnSet_Count
-  // indicates how many slots are present in the column array.  The
-  // actual number of search column used by the table is returned in
-  // the outCount parameter; if this number exceeds mColumnSet_Count,
-  // then a caller needs a bigger array to read the entire column set.
-  // The minimum of mColumnSet_Count and outCount is the number slots
-  // in mColumnSet_Columns that were actually written by this method.
-  //
-  // Callers are expected to change this set of columns by calls to
-  // nsIMdbTable::SearchColumnsHint() or SetSearchSorting(), or both.
-  // } ----- end searching methods -----
-
-  // { ----- begin sorting methods -----
-  // sorting: note all rows are assumed sorted by row ID as a secondary
-  // sort following the primary column sort, when table rows are sorted.
-
-  NS_IMETHOD
-  CanSortColumn(            // query which column is currently used for sorting
-      nsIMdbEnv* ev,        // context
-      mdb_column inColumn,  // column to query sorting potential
-      mdb_bool* outCanSort) override;  // whether the column can be sorted
-
-  NS_IMETHOD GetSorting(    // view same table in particular sorting
-      nsIMdbEnv* ev,        // context
-      mdb_column inColumn,  // requested new column for sorting table
-      nsIMdbSorting** acqSorting) override;  // acquire sorting for column
-
-  NS_IMETHOD SetSearchSorting(  // use this sorting in FindRowMatches()
-      nsIMdbEnv* ev,            // context
-      mdb_column inColumn,      // often same as nsIMdbSorting::GetSortColumn()
-      nsIMdbSorting* ioSorting) override;  // requested sorting for some column
-  // SetSearchSorting() attempts to inform the table that ioSorting
-  // should be used during calls to FindRowMatches() for searching
-  // the column which is actually sorted by ioSorting.  This method
-  // is most useful in conjunction with nsIMdbSorting::SetCompare(),
-  // because otherwise a caller would not be able to override the
-  // comparison ordering method used during searches.  Note that some
-  // database implementations might be unable to use an arbitrarily
-  // specified sort order, either due to schema or runtime interface
-  // constraints, in which case ioSorting might not actually be used.
-  // Presumably ioSorting is an instance that was returned from some
-  // earlier call to nsIMdbTable::GetSorting().  A caller can also
-  // use nsIMdbTable::SearchColumnsHint() to specify desired change
-  // in which columns are sorted and searched by FindRowMatches().
-  //
-  // A caller can pass a nil pointer for ioSorting to request that
-  // column inColumn no longer be used at all by FindRowMatches().
-  // But when ioSorting is non-nil, then inColumn should match the
-  // column actually sorted by ioSorting; when these do not agree,
-  // implementations are instructed to give precedence to the column
-  // specified by ioSorting (so this means callers might just pass
-  // zero for inColumn when ioSorting is also provided, since then
-  // inColumn is both redundant and ignored).
-  // } ----- end sorting methods -----
-
   // { ----- begin moving methods -----
   // moving a row does nothing unless a table is currently unsorted
-
-  NS_IMETHOD MoveOid(         // change position of row in unsorted table
-      nsIMdbEnv* ev,          // context
-      const mdbOid* inOid,    // row oid to find in table
-      mdb_pos inHintFromPos,  // suggested hint regarding start position
-      mdb_pos inToPos,        // desired new position for row inRowId
-      mdb_pos* outActualPos) override;  // actual new position of row in table
 
   NS_IMETHOD MoveRow(         // change position of row in unsorted table
       nsIMdbEnv* ev,          // context
@@ -373,44 +205,6 @@ class morkTable : public morkObject, public morkLink, public nsIMdbTable {
       mdb_pos inToPos,        // desired new position for row inRowId
       mdb_pos* outActualPos) override;  // actual new position of row in table
   // } ----- end moving methods -----
-
-  // { ----- begin index methods -----
-  NS_IMETHOD AddIndex(      // create a sorting index for column if possible
-      nsIMdbEnv* ev,        // context
-      mdb_column inColumn,  // the column to sort by index
-      nsIMdbThumb** acqThumb)
-      override;  // acquire thumb for incremental index building
-  // Call nsIMdbThumb::DoMore() until done, or until the thumb is broken, and
-  // then the index addition will be finished.
-
-  NS_IMETHOD CutIndex(      // stop supporting a specific column index
-      nsIMdbEnv* ev,        // context
-      mdb_column inColumn,  // the column with index to be removed
-      nsIMdbThumb** acqThumb)
-      override;  // acquire thumb for incremental index destroy
-  // Call nsIMdbThumb::DoMore() until done, or until the thumb is broken, and
-  // then the index removal will be finished.
-
-  NS_IMETHOD HasIndex(      // query for current presence of a column index
-      nsIMdbEnv* ev,        // context
-      mdb_column inColumn,  // the column to investigate
-      mdb_bool* outHasIndex)
-      override;  // whether column has index for this column
-
-  NS_IMETHOD EnableIndexOnSort(       // create an index for col on first sort
-      nsIMdbEnv* ev,                  // context
-      mdb_column inColumn) override;  // the column to index if ever sorted
-
-  NS_IMETHOD QueryIndexOnSort(  // check whether index on sort is enabled
-      nsIMdbEnv* ev,            // context
-      mdb_column inColumn,      // the column to investigate
-      mdb_bool* outIndexOnSort)
-      override;  // whether column has index-on-sort enabled
-
-  NS_IMETHOD DisableIndexOnSort(      // prevent future index creation on sort
-      nsIMdbEnv* ev,                  // context
-      mdb_column inColumn) override;  // the column to index if ever sorted
-  // } ----- end index methods -----
 
   morkStore* mTable_Store;  // non-refcnted ptr to port
 
@@ -433,20 +227,12 @@ class morkTable : public morkObject, public morkLink, public nsIMdbTable {
   mork_u1 mTable_Flags;           // bit flags
   mork_priority mTable_Priority;  // 0..9, any other value equals 9
   mork_u1 mTable_GcUses;          // persistent references from cells
-  mork_u1 mTable_Pad;             // for u4 alignment
 
  public:  // flags bit twiddling
   void SetTableUnique() { mTable_Flags |= morkTable_kUniqueBit; }
   void SetTableVerbose() { mTable_Flags |= morkTable_kVerboseBit; }
-  void SetTableNoted() { mTable_Flags |= morkTable_kNotedBit; }
   void SetTableRewrite() { mTable_Flags |= morkTable_kRewriteBit; }
   void SetTableNewMeta() { mTable_Flags |= morkTable_kNewMetaBit; }
-
-  void ClearTableUnique() { mTable_Flags &= (mork_u1)~morkTable_kUniqueBit; }
-  void ClearTableVerbose() { mTable_Flags &= (mork_u1)~morkTable_kVerboseBit; }
-  void ClearTableNoted() { mTable_Flags &= (mork_u1)~morkTable_kNotedBit; }
-  void ClearTableRewrite() { mTable_Flags &= (mork_u1)~morkTable_kRewriteBit; }
-  void ClearTableNewMeta() { mTable_Flags &= (mork_u1)~morkTable_kNewMetaBit; }
 
   mork_bool IsTableUnique() const {
     return (mTable_Flags & morkTable_kUniqueBit) != 0;
@@ -456,16 +242,8 @@ class morkTable : public morkObject, public morkLink, public nsIMdbTable {
     return (mTable_Flags & morkTable_kVerboseBit) != 0;
   }
 
-  mork_bool IsTableNoted() const {
-    return (mTable_Flags & morkTable_kNotedBit) != 0;
-  }
-
   mork_bool IsTableRewrite() const {
     return (mTable_Flags & morkTable_kRewriteBit) != 0;
-  }
-
-  mork_bool IsTableNewMeta() const {
-    return (mTable_Flags & morkTable_kNewMetaBit) != 0;
   }
 
  public
@@ -506,12 +284,8 @@ class morkTable : public morkObject, public morkLink, public nsIMdbTable {
   // } ===== end morkNode methods =====
 
  public:  // errors
-  static void NonTableTypeError(morkEnv* ev);
   static void NonTableTypeWarning(morkEnv* ev);
   static void NilRowSpaceError(morkEnv* ev);
-
- public:  // warnings
-  static void TableGcUsesUnderflowWarning(morkEnv* ev);
 
  public:  // noting table changes
   mork_bool HasChangeOverflow() const {
@@ -519,7 +293,6 @@ class morkTable : public morkObject, public morkLink, public nsIMdbTable {
   }
 
   void NoteTableSetAll(morkEnv* ev);
-  void NoteTableMoveRow(morkEnv* ev, morkRow* ioRow, mork_pos inPos);
 
   void note_row_change(morkEnv* ev, mork_change inChange, morkRow* ioRow);
   void note_row_move(morkEnv* ev, morkRow* ioRow, mork_pos inNewPos);
@@ -541,12 +314,7 @@ class morkTable : public morkObject, public morkLink, public nsIMdbTable {
 
   morkRow* GetMetaRow(morkEnv* ev, const mdbOid* inOptionalMetaRowOid);
 
-  mork_u2 AddTableGcUse(morkEnv* ev);
-  mork_u2 CutTableGcUse(morkEnv* ev);
-
   // void DirtyAllTableContent(morkEnv* ev);
-
-  mork_seed TableSeed() const { return mTable_RowArray.mArray_Seed; }
 
   morkRow* SafeRowAt(morkEnv* ev, mork_pos inPos) {
     return (morkRow*)mTable_RowArray.SafeAt(ev, inPos);
@@ -622,10 +390,6 @@ class morkTableChange : public morkNext {
   }
 
   mork_bool IsMoveRowTableChange() const { return (mTableChange_Pos >= 0); }
-
- public:
-  mork_pos GetMovePos() const { return mTableChange_Pos; }
-  // GetMovePos() assumes that IsMoveRowTableChange() is true.
 };
 
 // 456789_123456789_123456789_123456789_123456789_123456789_123456789_123456789
@@ -634,66 +398,26 @@ class morkTableChange : public morkNext {
 
 /*| morkTableMap: maps mork_token -> morkTable
 |*/
-#ifdef MORK_BEAD_OVER_NODE_MAPS
 class morkTableMap : public morkBeadMap {
-#else  /*MORK_BEAD_OVER_NODE_MAPS*/
-class morkTableMap : public morkNodeMap {  // for mapping tokens to tables
-#endif /*MORK_BEAD_OVER_NODE_MAPS*/
-
  public:
   virtual ~morkTableMap();
   morkTableMap(morkEnv* ev, const morkUsage& inUsage, nsIMdbHeap* ioHeap,
                nsIMdbHeap* ioSlotHeap);
 
  public:  // other map methods
-#ifdef MORK_BEAD_OVER_NODE_MAPS
   mork_bool AddTable(morkEnv* ev, morkTable* ioTable) {
     return this->AddBead(ev, ioTable);
   }
   // the AddTable() boolean return equals ev->Good().
 
-  mork_bool CutTable(morkEnv* ev, mork_tid inTid) {
-    return this->CutBead(ev, inTid);
-  }
-  // The CutTable() boolean return indicates whether removal happened.
-
   morkTable* GetTable(morkEnv* ev, mork_tid inTid) {
     return (morkTable*)this->GetBead(ev, inTid);
   }
   // Note the returned table does NOT have an increase in refcount for this.
-
-  mork_num CutAllTables(morkEnv* ev) { return this->CutAllBeads(ev); }
-  // CutAllTables() releases all the referenced table values.
-
-#else  /*MORK_BEAD_OVER_NODE_MAPS*/
-  mork_bool AddTable(morkEnv* ev, morkTable* ioTable) {
-    return this->AddNode(ev, ioTable->TableId(), ioTable);
-  }
-  // the AddTable() boolean return equals ev->Good().
-
-  mork_bool CutTable(morkEnv* ev, mork_tid inTid) {
-    return this->CutNode(ev, inTid);
-  }
-  // The CutTable() boolean return indicates whether removal happened.
-
-  morkTable* GetTable(morkEnv* ev, mork_tid inTid) {
-    return (morkTable*)this->GetNode(ev, inTid);
-  }
-  // Note the returned table does NOT have an increase in refcount for this.
-
-  mork_num CutAllTables(morkEnv* ev) { return this->CutAllNodes(ev); }
-  // CutAllTables() releases all the referenced table values.
-#endif /*MORK_BEAD_OVER_NODE_MAPS*/
 };
 
-#ifdef MORK_BEAD_OVER_NODE_MAPS
 class morkTableMapIter : public morkBeadMapIter {
-#else  /*MORK_BEAD_OVER_NODE_MAPS*/
-class morkTableMapIter : public morkMapIter {  // typesafe wrapper class
-#endif /*MORK_BEAD_OVER_NODE_MAPS*/
-
  public:
-#ifdef MORK_BEAD_OVER_NODE_MAPS
   morkTableMapIter(morkEnv* ev, morkTableMap* ioMap)
       : morkBeadMapIter(ev, ioMap) {}
 
@@ -705,35 +429,6 @@ class morkTableMapIter : public morkMapIter {  // typesafe wrapper class
   morkTable* FirstTable(morkEnv* ev) { return (morkTable*)this->FirstBead(ev); }
 
   morkTable* NextTable(morkEnv* ev) { return (morkTable*)this->NextBead(ev); }
-
-  morkTable* HereTable(morkEnv* ev) { return (morkTable*)this->HereBead(ev); }
-
-#else  /*MORK_BEAD_OVER_NODE_MAPS*/
-  morkTableMapIter(morkEnv* ev, morkTableMap* ioMap) : morkMapIter(ev, ioMap) {}
-
-  morkTableMapIter() : morkMapIter() {}
-  void InitTableMapIter(morkEnv* ev, morkTableMap* ioMap) {
-    this->InitMapIter(ev, ioMap);
-  }
-
-  mork_change* FirstTable(morkEnv* ev, mork_tid* outTid, morkTable** outTable) {
-    return this->First(ev, outTid, outTable);
-  }
-
-  mork_change* NextTable(morkEnv* ev, mork_tid* outTid, morkTable** outTable) {
-    return this->Next(ev, outTid, outTable);
-  }
-
-  mork_change* HereTable(morkEnv* ev, mork_tid* outTid, morkTable** outTable) {
-    return this->Here(ev, outTid, outTable);
-  }
-
-  // cutting while iterating hash map might dirty the parent table:
-  mork_change* CutHereTable(morkEnv* ev, mork_tid* outTid,
-                            morkTable** outTable) {
-    return this->CutHere(ev, outTid, outTable);
-  }
-#endif /*MORK_BEAD_OVER_NODE_MAPS*/
 };
 
 // 456789_123456789_123456789_123456789_123456789_123456789_123456789_123456789

@@ -12,6 +12,9 @@ var { ExtensionPermissions } = ChromeUtils.importESModule(
 var { mailTestUtils } = ChromeUtils.importESModule(
   "resource://testing-common/mailnews/MailTestUtils.sys.mjs"
 );
+var { Management } = ChromeUtils.importESModule(
+  "resource://gre/modules/Extension.sys.mjs"
+);
 
 const URL_BASE =
   "http://mochi.test:8888/browser/comm/mail/components/extensions/test/browser/data";
@@ -151,7 +154,7 @@ async function checkShownEvent(extension, expectedInfo, expectedTab) {
     if (typeof expectedInfo.pageUrl == "string") {
       Assert.equal(info.pageUrl, expectedInfo.pageUrl);
     } else {
-      Assert.ok(info.pageUrl.match(expectedInfo.pageUrl));
+      Assert.stringMatches(info.pageUrl, expectedInfo.pageUrl);
     }
   }
 
@@ -205,7 +208,7 @@ async function checkClickedEvent(extension, expectedInfo, expectedTab) {
       if (typeof expectedInfo[infoKey] == "string") {
         Assert.equal(info[infoKey], expectedInfo[infoKey]);
       } else {
-        Assert.ok(info[infoKey].match(expectedInfo[infoKey]));
+        Assert.stringMatches(info[infoKey], expectedInfo[infoKey]);
       }
     }
   }
@@ -727,4 +730,43 @@ async function subtest_element(
     await clickItemInMenuPopup(menuitem);
     await clickedPromise;
   }
+}
+
+/**
+ * Resolves once the remote icons of the given menu items have been loaded.
+ *
+ * @param {Extension} extension
+ * @param {string[]} menuIds
+ */
+function waitForRemoteIcons(extension, menuIds) {
+  const pending = new Set(menuIds);
+  return new Promise(resolve => {
+    const listener = (event, menuId) => {
+      pending.delete(menuId);
+      if (!pending.size) {
+        extension.off("webext-menu-icons-loaded", listener);
+        resolve();
+      }
+    };
+    extension.on("webext-menu-icons-loaded", listener);
+  });
+}
+
+/**
+ * Like waitForRemoteIcons(), for an extension which has not been started yet.
+ *
+ * @param {string} extensionId
+ * @param {string[]} menuIds
+ * @returns {Promise<Extension>}
+ */
+function waitForRemoteIconsOnStartup(extensionId, menuIds) {
+  return new Promise(resolve => {
+    const listener = (event, extension) => {
+      if (extension?.id == extensionId) {
+        Management.off("startup", listener);
+        resolve(waitForRemoteIcons(extension, menuIds).then(() => extension));
+      }
+    };
+    Management.on("startup", listener);
+  });
 }

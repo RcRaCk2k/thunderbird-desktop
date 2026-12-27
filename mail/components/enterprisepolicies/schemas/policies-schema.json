@@ -140,6 +140,10 @@
       }
     },
 
+    "CompressionDictionaryTransportEnabled": {
+      "type": "boolean"
+    },
+
     "Cookies": {
       "type": "object",
       "properties": {
@@ -335,6 +339,27 @@
 
     "DownloadDirectory": {
       "type": "string"
+    },
+
+    "ExtensionInstallAllowlist": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+
+    "ExtensionInstallBlocklist": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+
+    "ExtensionInstallForcelist": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
     },
 
     "Extensions": {
@@ -686,6 +711,10 @@
           "items": {
             "type": "string"
           }
+        },
+        "RemoveAll": {
+          "type": "boolean",
+          "description": "Remove every application provided search engine except those listed in `Add`. Requires `Add` to specify at least one engine; ignored otherwise."
         }
       }
     },

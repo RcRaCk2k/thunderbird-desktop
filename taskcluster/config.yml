@@ -20,6 +20,7 @@ treeherder:
         'Deb8-32': 'Packages for Debian 8 32-bits'
         'Deb10a64': 'Packages for Debian 10 for aarch64'
         'Deb12': 'Packages for Debian 12'
+        'Deb13': 'Packages for Debian 13'
         'Fetch': 'Fetch and store content'
         'Complete': 'Barrier tasks that resolve once all their dependencies have completed'
         'Ub18': 'Packages for Ubuntu 18.04'
@@ -65,8 +66,7 @@ treeherder:
         'Rel': 'Release promotion'
         'rs': 'Repackage signing'
         'Snap': 'Snap image generation'
-        'UV': 'Update verify'
-        'UVnext': 'Update verify for esr-next'
+        'UpInt': 'MAR integrity tests'
 
         # mozlint
         'cpp': 'C/C++ checks'
@@ -96,8 +96,10 @@ treeherder:
         'MSI-Ent': "MSI Enterprise repacks"
         'MSIs-Ent': "MSI signed Enterprise repacks"
         'DEB-Ent': "Debian Enterprise repacks"
-        'BMS-Ent': "Mac signing for Enterprise repacks"
-        'BMN-Ent': "Mac notarization for Enterprise repacks"
+        'BMS-Ent': "Mac pkg signing for Enterprise repacks"
+        'BMN-Ent': "Mac pkg notarization for Enterprise repacks"
+        'BMSapp-Ent': "Mac app signing for Enterprise repacks"
+        'BMNapp-Ent': "Mac app notarization for Enterprise repacks"
         'MnEnt': 'Marionette tests Enterprise'
 
         'Searchfox': 'Searchfox builds'
@@ -312,6 +314,11 @@ workers:
             implementation: generic-worker
             os: macosx
             worker-type: 'gecko-{alias}'
+        t-osx-1500-m-vms:
+            provisioner: releng-hardware
+            implementation: generic-worker
+            os: macosx
+            worker-type: 'gecko-{alias}'
         win11-64-25h2:
             provisioner: '{trust-domain}-t'
             implementation: generic-worker
@@ -357,7 +364,6 @@ mac-signing:
                   entitlements: public/build/security/security-module-helper.xml
                   globs:
                       - "/Contents/MacOS/security-module-helper.app"
-                  only-if-milestone-is-nightly: true
 
                 - deep: false
                   runtime: true
@@ -416,7 +422,6 @@ mac-signing:
                   entitlements: public/build/security/security-module-helper.xml
                   globs:
                       - "/Contents/MacOS/security-module-helper.app"
-                  only-if-milestone-is-nightly: true
 
                 - deep: false
                   runtime: true

@@ -7,6 +7,7 @@
 #include "mozilla/Preferences.h"
 #include "nsIPrefBranch.h"
 #include "nsIPrefService.h"
+#include "nsReadableUtils.h"
 
 NS_IMPL_ISUPPORTS(ExchangeOAuth2CustomDetails, IOAuth2CustomDetails);
 
@@ -309,7 +310,24 @@ ExchangeOAuth2CustomDetails::GetConfiguredRedirectUri() const {
 
 std::optional<nsAutoCString>
 ExchangeOAuth2CustomDetails::GetConfiguredEndpointHost() const {
-  return GetStringPrefValueOrNone(kEndpointHost);
+  auto value = GetStringPrefValueOrNone(kEndpointHost);
+  if (value) {
+    // The field is labelled "Endpoint Host", but it is used both as the OAuth
+    // issuer (`oauth://<host>`) and to build the authorization/token endpoints
+    // (`https://<host>/<tenant>/oauth2/...`), so it must be a bare host. Be
+    // lenient about a pasted URL: strip any scheme and surrounding slashes.
+    nsAutoCString& host = *value;
+    if (StringBeginsWith(host, "https://"_ns)) {
+      host.Cut(0, 8);
+    } else if (StringBeginsWith(host, "http://"_ns)) {
+      host.Cut(0, 7);
+    }
+    host.Trim("/");
+    if (host.IsEmpty()) {
+      return std::nullopt;
+    }
+  }
+  return value;
 }
 
 std::optional<nsAutoCString>

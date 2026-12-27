@@ -150,6 +150,11 @@ AccountConfig.prototype = {
       easURL: null,
       // Optional custom OAuth details for Exchange servers.
       oauthSettings: null,
+      // Optional: authenticate (and reuse the OAuth token) as this account
+      // instead of `username`. Used for a Microsoft 365 shared mailbox, where
+      // the account represents `username` (the mailbox) but signs in as a user
+      // that has delegated access. Stored as the `oauth2.username` server pref.
+      oauthUsername: null,
 
       // for when an addon overrides the account type. Optional.
       addonAccountType: null,

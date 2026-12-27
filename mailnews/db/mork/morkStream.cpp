@@ -64,8 +64,7 @@ morkStream::morkStream(morkEnv* ev, const morkUsage& inUsage,
       mStream_Buf(0),
       mStream_BufSize(inBufSize),
       mStream_BufPos(0),
-      mStream_Dirty(morkBool_kFalse),
-      mStream_HitEof(morkBool_kFalse) {
+      mStream_Dirty(morkBool_kFalse) {
   if (ev->Good()) {
     if (inBufSize < morkStream_kMinBufSize)
       mStream_BufSize = inBufSize = morkStream_kMinBufSize;
@@ -157,74 +156,6 @@ mork_size morkStream::PutIndent(morkEnv* ev, mork_count inDepth)
   return outLength;
 }
 
-mork_size morkStream::PutByteThenIndent(morkEnv* ev, int inByte,
-                                        mork_count inDepth)
-// PutByteThenIndent() puts the byte, then a linebreak, and then
-// "indents" by inDepth, and returns the line length after indentation.
-{
-  mork_size outLength = 0;
-  nsIMdbEnv* mev = ev->AsMdbEnv();
-
-  if (inDepth > morkStream_kMaxIndentDepth)
-    inDepth = morkStream_kMaxIndentDepth;
-
-  this->Putc(ev, inByte);
-  if (ev->Good()) {
-    this->PutLineBreak(ev);
-    if (ev->Good()) {
-      outLength = inDepth;
-      mdb_size bytesWritten;
-      if (inDepth) {
-        nsresult rc =
-            this->Write(mev, morkStream_kSpaces, inDepth, &bytesWritten);
-        if (NS_FAILED(rc)) {
-          NS_WARNING("Write failed");
-        }
-      }
-    }
-  }
-  return outLength;
-}
-
-mork_size morkStream::PutStringThenIndent(morkEnv* ev, const char* inString,
-                                          mork_count inDepth)
-// PutStringThenIndent() puts the string, then a linebreak, and then
-// "indents" by inDepth, and returns the line length after indentation.
-{
-  mork_size outLength = 0;
-  mdb_size bytesWritten;
-  nsIMdbEnv* mev = ev->AsMdbEnv();
-
-  if (inDepth > morkStream_kMaxIndentDepth)
-    inDepth = morkStream_kMaxIndentDepth;
-
-  if (inString) {
-    mork_size length = strlen(inString);
-    if (length && ev->Good())  // any bytes to write?
-    {
-      nsresult rc = this->Write(mev, inString, length, &bytesWritten);
-      if (NS_FAILED(rc)) {
-        NS_WARNING("Write failed");
-      }
-    }
-  }
-
-  if (ev->Good()) {
-    this->PutLineBreak(ev);
-    if (ev->Good()) {
-      outLength = inDepth;
-      if (inDepth) {
-        nsresult rc =
-            this->Write(mev, morkStream_kSpaces, inDepth, &bytesWritten);
-        if (NS_FAILED(rc)) {
-          NS_WARNING("Write failed");
-        }
-      }
-    }
-  }
-  return outLength;
-}
-
 mork_size morkStream::PutString(morkEnv* ev, const char* inString) {
   nsIMdbEnv* mev = ev->AsMdbEnv();
   mork_size outSize = 0;
@@ -296,24 +227,6 @@ mork_size morkStream::PutLineBreak(morkEnv* ev) {
 }
 // ````` ````` ````` `````   ````` ````` ````` `````
 // public: // virtual morkFile methods
-
-NS_IMETHODIMP
-morkStream::Steal(nsIMdbEnv* mev, nsIMdbFile* ioThief)
-// Steal: tell this file to close any associated i/o stream in the file
-// system, because the file ioThief intends to reopen the file in order
-// to provide the MDB implementation with more exotic file access than is
-// offered by the nsIMdbFile alone.  Presumably the thief knows enough
-// from Path() in order to know which file to reopen.  If Steal() is
-// successful, this file should probably delegate all future calls to
-// the nsIMdbFile interface down to the thief files, so that even after
-// the file has been stolen, it can still be read, written, or forcibly
-// closed (by a call to CloseMdbObject()).
-{
-  MORK_USED_1(ioThief);
-  morkEnv* ev = morkEnv::FromMdbEnv(mev);
-  ev->StubMethodOnlyError();
-  return NS_ERROR_NOT_IMPLEMENTED;
-}
 
 NS_IMETHODIMP
 morkStream::BecomeTrunk(nsIMdbEnv* mev)
@@ -416,8 +329,7 @@ void morkStream::NewBadCursorOrderError(morkEnv* ev) const {
   ev->NewError("bad stream cursor order");
 }
 
-NS_IMETHODIMP
-morkStream::Tell(nsIMdbEnv* mdbev, mork_pos* aOutPos) const {
+nsresult morkStream::Tell(nsIMdbEnv* mdbev, mork_pos* aOutPos) const {
   nsresult rv = NS_OK;
   morkEnv* ev = morkEnv::FromMdbEnv(mdbev);
 
@@ -490,7 +402,6 @@ morkStream::Read(nsIMdbEnv* mdbev, void* outBuf, mork_size inSize,
 
               sink += quantum;    // in case we need to copy more
               inSize -= quantum;  // filled this much of request
-              mStream_HitEof = morkBool_kFalse;
             }
 
             if (inSize)  // we still need to read more content?
@@ -518,9 +429,7 @@ morkStream::Read(nsIMdbEnv* mdbev, void* outBuf, mork_size inSize,
                 if (actual) {
                   *aOutSize += actual;
                   mStream_BufPos += actual;
-                  mStream_HitEof = morkBool_kFalse;
-                } else if (!*aOutSize)
-                  mStream_HitEof = morkBool_kTrue;
+                }
               }
             }
           } else
@@ -592,8 +501,6 @@ morkStream::Seek(nsIMdbEnv* mdbev, mork_pos inPos, mork_pos* aOutPos) {
             *aOutPos = inPos;
             mStream_BufPos = inPos;              // new stream position
             mStream_At = mStream_ReadEnd = buf;  // empty buffer
-            if (inPos == eof)                    // notice eof reached?
-              mStream_HitEof = morkBool_kTrue;
           } else
             this->NewPosBeyondEofError(ev);
         }
@@ -754,9 +661,7 @@ int morkStream::fill_getc(morkEnv* ev) {
         if (actual)  // any bytes actually read?
         {
           c = *mStream_At++;  // return first byte from buffer
-          mStream_HitEof = morkBool_kFalse;
-        } else
-          mStream_HitEof = morkBool_kTrue;
+        }
       }
     }
   } else

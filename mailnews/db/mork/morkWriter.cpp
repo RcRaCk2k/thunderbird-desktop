@@ -129,34 +129,16 @@ morkWriter::morkWriter(morkEnv* ev, const morkUsage& inUsage,
 
       ,
       mWriter_RowForm(0),
-      mWriter_RowAtomScope(0),
-      mWriter_RowScope(0)
-
-      ,
       mWriter_DictForm(0),
-      mWriter_DictAtomScope('v')
-
-      ,
+      mWriter_DictAtomScope('v'),
       mWriter_NeedDirtyAll(morkBool_kFalse),
-      mWriter_Incremental(morkBool_kTrue)  // opposite of mWriter_NeedDirtyAll
-      ,
+      mWriter_Incremental(morkBool_kTrue),  // opposite of mWriter_NeedDirtyAll
       mWriter_DidStartDict(morkBool_kFalse),
-      mWriter_DidEndDict(morkBool_kTrue)
-
-      ,
       mWriter_SuppressDirtyRowNewline(morkBool_kFalse),
       mWriter_DidStartGroup(morkBool_kFalse),
-      mWriter_DidEndGroup(morkBool_kTrue),
-      mWriter_Phase(morkWriter_kPhaseNothingDone)
-
-      ,
-      mWriter_BeVerbose(ev->mEnv_BeVerbose)
-
-      ,
-      mWriter_TableRowArrayPos(0)
-
+      mWriter_Phase(morkWriter_kPhaseNothingDone),
+      mWriter_BeVerbose(ev->mEnv_BeVerbose),
       // empty constructors for map iterators:
-      ,
       mWriter_StoreAtomSpacesIter(),
       mWriter_AtomSpaceAtomAidsIter()
 
@@ -166,8 +148,6 @@ morkWriter::morkWriter(morkEnv* ev, const morkUsage& inUsage,
       mWriter_RowSpaceRowsIter() {
   mWriter_GroupBuf[0] = 0;
 
-  mWriter_SafeNameBuf[0] = 0;
-  mWriter_SafeNameBuf[morkWriter_kMaxColumnNameSize * 2] = 0;
   mWriter_ColNameBuf[0] = 0;
   mWriter_ColNameBuf[morkWriter_kMaxColumnNameSize] = 0;
 
@@ -178,14 +158,6 @@ morkWriter::morkWriter(morkEnv* ev, const morkUsage& inUsage,
   y->mYarn_More = 0;                              // set later by writer
   y->mYarn_Form = 0;                              // set later by writer
   y->mYarn_Grow = 0;                              // do not allow buffer growth
-
-  y = &mWriter_SafeYarn;
-  y->mYarn_Buf = mWriter_SafeNameBuf;                 // where to put col bytes
-  y->mYarn_Fill = 0;                                  // set later by writer
-  y->mYarn_Size = morkWriter_kMaxColumnNameSize * 2;  // our buf size
-  y->mYarn_More = 0;                                  // set later by writer
-  y->mYarn_Form = 0;                                  // set later by writer
-  y->mYarn_Grow = 0;  // do not allow buffer growth
 
   if (ev->Good()) {
     if (ioSlotHeap && ioFile && ioStore) {
@@ -404,26 +376,6 @@ mork_size morkWriter::WriteYarn(morkEnv* ev, const mdbYarn* inYarn)
   return outSize;
 }
 
-mork_size morkWriter::WriteAtom(morkEnv* ev, const morkAtom* inAtom)
-// return number of atom bytes written on the current line (which
-// implies that escaped line breaks will make the size value smaller
-// than the entire atom's size, since only part goes on a last line).
-{
-  mork_size outSize = 0;
-  mdbYarn yarn;  // to ref content inside atom
-
-  if (morkAtom::AliasYarn(inAtom, &yarn)) {
-    if (mWriter_DidStartDict && yarn.mYarn_Form != mWriter_DictForm)
-      this->ChangeDictForm(ev, yarn.mYarn_Form);
-
-    outSize = this->WriteYarn(ev, &yarn);
-    // mWriter_LineSize += stream->Write(ev, inYarn->mYarn_Buf, outSize);
-  } else
-    inAtom->BadAtomKindError(ev);
-
-  return outSize;
-}
-
 void morkWriter::WriteAtomSpaceAsDict(morkEnv* ev, morkAtomSpace* ioSpace) {
   morkStream* stream = mWriter_Stream;
   nsIMdbEnv* mdbev = ev->AsMdbEnv();
@@ -610,11 +562,7 @@ mork_bool morkWriter::DirtyAll(morkEnv* ev)
           if (space->IsRowSpace()) {
             space->SetRowSpaceDirty();
             if (ev->Good()) {
-#ifdef MORK_ENABLE_PROBE_MAPS
-              morkRowProbeMapIter* ri = &mWriter_RowSpaceRowsIter;
-#else  /*MORK_ENABLE_PROBE_MAPS*/
               morkRowMapIter* ri = &mWriter_RowSpaceRowsIter;
-#endif /*MORK_ENABLE_PROBE_MAPS*/
               ri->InitRowMapIter(ev, &space->mRowSpace_Rows);
 
               morkRow* row = 0;  // old key row in the map
@@ -637,18 +585,9 @@ mork_bool morkWriter::DirtyAll(morkEnv* ev)
               morkTableMapIter* ti = &mWriter_RowSpaceTablesIter;
               ti->InitTableMapIter(ev, &space->mRowSpace_Tables);
 
-#ifdef MORK_BEAD_OVER_NODE_MAPS
               morkTable* table = ti->FirstTable(ev);
 
-              for (; table && ev->Good(); table = ti->NextTable(ev))
-#else  /*MORK_BEAD_OVER_NODE_MAPS*/
-              mork_tid* tableKey = 0;  // ignore keys in table map
-              morkTable* table = 0;    // old key row in the map
-
-              for (c = ti->FirstTable(ev, tableKey, &table); c && ev->Good();
-                   c = ti->NextTable(ev, tableKey, &table))
-#endif /*MORK_BEAD_OVER_NODE_MAPS*/
-              {
+              for (; table && ev->Good(); table = ti->NextTable(ev)) {
                 if (table && table->IsTable())  // need to dirty table?
                 {
                   if (table->IsTableUsed() || table->IsTableDirty()) {
@@ -698,7 +637,6 @@ mork_bool morkWriter::StartGroup(morkEnv* ev) {
   nsIMdbEnv* mdbev = ev->AsMdbEnv();
   morkStream* stream = mWriter_Stream;
   mWriter_DidStartGroup = morkBool_kTrue;
-  mWriter_DidEndGroup = morkBool_kFalse;
 
   char buf[4 + morkWriter_kGroupBufSize + 2];  // "@$${" + groupid + "{@"
   char* p = buf;
@@ -769,7 +707,6 @@ mork_bool morkWriter::CommitGroup(morkEnv* ev) {
   }
 
   mWriter_DidStartGroup = morkBool_kFalse;
-  mWriter_DidEndGroup = morkBool_kTrue;
 
   return ev->Good();
 }
@@ -783,7 +720,6 @@ mork_bool morkWriter::AbortGroup(morkEnv* ev) {
   }
 
   mWriter_DidStartGroup = morkBool_kFalse;
-  mWriter_DidEndGroup = morkBool_kTrue;
 
   return ev->Good();
 }
@@ -943,18 +879,9 @@ void morkWriter::WriteAllStoreTables(morkEnv* ev) {
             morkTableMapIter* ti = &mWriter_RowSpaceTablesIter;
             ti->InitTableMapIter(ev, &space->mRowSpace_Tables);
 
-#ifdef MORK_BEAD_OVER_NODE_MAPS
             morkTable* table = ti->FirstTable(ev);
 
-            for (; table && ev->Good(); table = ti->NextTable(ev))
-#else  /*MORK_BEAD_OVER_NODE_MAPS*/
-            mork_tid* key2 = 0;    // ignore keys in table map
-            morkTable* table = 0;  // old key row in the map
-
-            for (c = ti->FirstTable(ev, key2, &table); c && ev->Good();
-                 c = ti->NextTable(ev, key2, &table))
-#endif /*MORK_BEAD_OVER_NODE_MAPS*/
-            {
+            for (; table && ev->Good(); table = ti->NextTable(ev)) {
               if (table && table->IsTable()) {
                 if (table->IsTableDirty()) {
                   mWriter_BeVerbose =
@@ -973,11 +900,7 @@ void morkWriter::WriteAllStoreTables(morkEnv* ev) {
           if (ev->Good()) {
             mWriter_TableRowScope = 0;  // ensure no table context now
 
-#ifdef MORK_ENABLE_PROBE_MAPS
-            morkRowProbeMapIter* ri = &mWriter_RowSpaceRowsIter;
-#else  /*MORK_ENABLE_PROBE_MAPS*/
             morkRowMapIter* ri = &mWriter_RowSpaceRowsIter;
-#endif /*MORK_ENABLE_PROBE_MAPS*/
             ri->InitRowMapIter(ev, &space->mRowSpace_Rows);
 
             morkRow* row = 0;  // old row in the map
@@ -1225,8 +1148,6 @@ mork_bool morkWriter::PutTableDict(morkEnv* ev, morkTable* ioTable) {
   mWriter_TableKind = ioTable->mTable_Kind;
 
   mWriter_RowForm = mWriter_TableForm;
-  mWriter_RowAtomScope = mWriter_TableAtomScope;
-  mWriter_RowScope = mWriter_TableRowScope;
 
   mWriter_DictForm = mWriter_TableForm;
   mWriter_DictAtomScope = mWriter_TableAtomScope;
@@ -1461,7 +1382,6 @@ void morkWriter::StartDict(morkEnv* ev) {
     ++mWriter_LineSize;
   }
   mWriter_DidStartDict = morkBool_kTrue;
-  mWriter_DidEndDict = morkBool_kFalse;
 
   if (mWriter_LineSize) stream->PutLineBreak(ev);
   mWriter_LineSize = 0;
@@ -1497,7 +1417,6 @@ void morkWriter::EndDict(morkEnv* ev) {
     ++mWriter_LineSize;
   }
   mWriter_DidStartDict = morkBool_kFalse;
-  mWriter_DidEndDict = morkBool_kTrue;
 }
 
 void morkWriter::StartTable(morkEnv* ev, morkTable* ioTable) {

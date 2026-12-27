@@ -6,15 +6,17 @@ var { ExtensionSupport } = ChromeUtils.importESModule(
   "resource:///modules/ExtensionSupport.sys.mjs"
 );
 var { AccountManager, FolderManager } = ChromeUtils.importESModule(
-  "resource:///modules/ExtensionAccounts.sys.mjs"
+  "moz-src:///comm/mail/components/extensions/ExtensionAccounts.sys.mjs"
 );
 var { MessageListTracker, MessageTracker, MessageManager, TagTracker } =
-  ChromeUtils.importESModule("resource:///modules/ExtensionMessages.sys.mjs");
+  ChromeUtils.importESModule(
+    "moz-src:///comm/mail/components/extensions/ExtensionMessages.sys.mjs"
+  );
 var { SpaceTracker } = ChromeUtils.importESModule(
-  "resource:///modules/ExtensionSpaces.sys.mjs"
+  "moz-src:///comm/mail/components/extensions/ExtensionSpaces.sys.mjs"
 );
 var { ProtectedToolbarButtonTracker } = ChromeUtils.importESModule(
-  "resource:///modules/ExtensionToolbarButtons.sys.mjs"
+  "moz-src:///comm/mail/components/extensions/ExtensionToolbarButtons.sys.mjs"
 );
 var { XPCOMUtils } = ChromeUtils.importESModule(
   "resource://gre/modules/XPCOMUtils.sys.mjs"
@@ -39,6 +41,7 @@ const COMPOSE_WINDOW_URI =
 const MESSAGE_WINDOW_URI = "chrome://messenger/content/messageWindow.xhtml";
 const MESSAGE_PROTOCOLS = [
   "imap",
+  "mail-message",
   "mailbox",
   "news",
   "nntp",

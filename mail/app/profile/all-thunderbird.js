@@ -336,7 +336,7 @@ pref("extensions.dss.switchPending", false);    // Non-dynamic switch pending af
 // Don't show recommendations on the extension and theme list views.
 pref("extensions.htmlaboutaddons.recommendations.enabled", false);
 // Don't allow content scripts on these web sites
-pref("extensions.webextensions.restrictedDomains", "accounts-static.cdn.mozilla.net,accounts.firefox.com,addons.cdn.mozilla.net,addons.mozilla.org,api.accounts.firefox.com,content.cdn.mozilla.net,discovery.addons.mozilla.org,install.mozilla.org,oauth.accounts.firefox.com,profile.accounts.firefox.com,support.mozilla.org,sync.services.mozilla.com,addons.thunderbird.net");
+pref("extensions.webextensions.restrictedDomains", "accounts-static.cdn.mozilla.net,addons.cdn.mozilla.net,addons.mozilla.org,api.accounts.firefox.com,content.cdn.mozilla.net,discovery.addons.mozilla.org,install.mozilla.org,oauth.accounts.firefox.com,profile.accounts.firefox.com,support.mozilla.org,sync.services.mozilla.com,addons.thunderbird.net");
 
 // Define Thunderbird specific add-on related URLs (not used in toolkit code).
 pref("extensions.canonicalAddonServer.url", "https://addons.thunderbird.net");
@@ -409,6 +409,8 @@ pref("mail.ui-rdf.version", 0);
 // Overrides of the core mailnews.js and composer.js prefs
 /////////////////////////////////////////////////////////////////
 pref("mailnews.attachments.display.start_expanded", false);
+// The number of attachment items to build at once in the message reader.
+pref("mailnews.attachments.display.batch_size", 1000);
 // hidden pref for changing how we present attachments in the message pane
 pref("mail.pane_config.dynamic", 2);
 pref("editor.singleLine.pasteNewlines", 4);  // substitute commas for new lines in single line text boxes
@@ -929,9 +931,6 @@ pref("mail.chat.play_sound", true);
 pref("mail.chat.play_sound.type", 0);
 // if sound is user specified, this needs to be a file url
 pref("mail.chat.play_sound.url", "");
-// Enable/Disable support for OTR chat encryption. Profiles that have
-// established OTR sessions are switched to true by MailMigrator.
-pref("chat.otr.enable", false);
 // Default values for chat account prefs.
 pref("chat.otr.default.requireEncryption", false);
 pref("chat.otr.default.verifyNudge", true);
@@ -1623,7 +1622,7 @@ pref("mail.qrexport.enabled", true);
 pref("mail.qrexport.loglevel", "Warn");
 
 // New calendar dialog
-pref("calendar.dialogs.new.enabled", false);
+pref("calendar.dialogs.new.enabled", true);
 
 // New dialog for event create and edit. This pref is separate from the
 // read dialog pref. Test each dialog separately.
@@ -1647,3 +1646,9 @@ pref("widget.macos.native-anchored-menus", false);
 
 // The color used to style primary buttons and elements.
 pref("mail.appearance.accentColor", "accent-color");
+
+#ifdef MOZ_REMOTE_READER
+// Load messages in a child-process browser, not a parent-process browser.
+// Experimental: many things do not work.
+pref("mail.reader.remote", false);
+#endif

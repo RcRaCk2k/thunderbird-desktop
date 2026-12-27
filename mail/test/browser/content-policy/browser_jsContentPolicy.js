@@ -170,9 +170,8 @@ add_task(async function testJsInMail() {
   // select the newly created message
   const msgHdr = await select_click_row(gMsgNo, AccessibilityUtils);
 
-  Assert.equal(
-    msgDbHdr,
-    msgHdr,
+  Assert.ok(
+    msgDbHdr.equals(msgHdr),
     "selected message header should be the same as generated header"
   );
 
@@ -223,15 +222,86 @@ add_task(async function testJsInMailAgain() {
   // select the newly created message
   const msgHdr = await select_click_row(gMsgNo, AccessibilityUtils);
 
-  Assert.equal(
-    msgDbHdr,
-    msgHdr,
+  Assert.ok(
+    msgDbHdr.equals(msgHdr),
     "selected message header should be the same as generated header"
   );
 
   await assert_selected_and_displayed(gMsgNo);
 
   await SpecialPowers.spawn(messagePane, [], assertJSDisabled);
+
+  ++gMsgNo;
+  await select_none();
+});
+
+/**
+ * Check that opening a link in a new tab and repairing the text encoding
+ * doesn't leave the message unsandboxed, nor turn on JavaScript.
+ */
+add_task(async function testJsAfterBlankLinkAndRepairEncoding() {
+  await be_in_folder(folder);
+
+  const body = jsMsgBody.replace(
+    "</body>",
+    `<a id="link" href="about:blank" target="_blank" onblur="document.title='blur-ran'">link</a></body>`
+  );
+  addToFolder("JS blank link " + gMsgNo, body, folder);
+  await select_click_row(gMsgNo, AccessibilityUtils);
+  await assert_selected_and_displayed(gMsgNo);
+
+  const tabmail = document.getElementById("tabmail");
+  const clickLink = async () => {
+    const tabOpened = BrowserTestUtils.waitForEvent(
+      tabmail.tabContainer,
+      "TabOpen"
+    );
+    await BrowserTestUtils.synthesizeMouseAtCenter("#link", {}, messagePane);
+    const { detail } = await tabOpened;
+    tabmail.closeTab(detail.tabInfo);
+    tabmail.switchToTab(0);
+  };
+  const assertSandboxed = async when => {
+    Assert.ok(
+      !messagePane.browsingContext.allowJavascript,
+      `JavaScript should not be allowed ${when}`
+    );
+    Assert.notEqual(
+      messagePane.browsingContext.sandboxFlags,
+      0,
+      `browsing context should be sandboxed ${when}`
+    );
+    const allowed = await SpecialPowers.spawn(
+      messagePane,
+      [],
+      () => content.document.sandboxFlagsAsString
+    );
+    Assert.notEqual(allowed, null, `document should be sandboxed ${when}`);
+    Assert.ok(
+      !allowed?.split(" ").includes("allow-scripts"),
+      `document should not allow scripts ${when}`
+    );
+  };
+
+  await clickLink();
+  await assertSandboxed("after opening the link");
+
+  // Repairing the encoding must sandbox the reload even if the browsing
+  // context was left unsandboxed.
+  messagePane.browsingContext.sandboxFlags = 0;
+  const loadedPromise = BrowserTestUtils.browserLoaded(messagePane);
+  aboutMessage.MailSetCharacterSet();
+  await loadedPromise;
+  await assertSandboxed("after repairing the encoding");
+
+  await clickLink();
+  await assertSandboxed("after opening the link again");
+  await SpecialPowers.spawn(messagePane, [], assertJSDisabled);
+  Assert.notEqual(
+    await SpecialPowers.spawn(messagePane, [], () => content.document.title),
+    "blur-ran",
+    "onblur handler should not have run"
+  );
 
   ++gMsgNo;
   await select_none();
@@ -268,9 +338,8 @@ add_task(async function testJsInMailReply() {
   // select the newly created message
   const msgHdr = await select_click_row(gMsgNo, AccessibilityUtils);
 
-  Assert.equal(
-    msgDbHdr,
-    msgHdr,
+  Assert.ok(
+    msgDbHdr.equals(msgHdr),
     "selected message header should be the same as generated header"
   );
 

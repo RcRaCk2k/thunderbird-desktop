@@ -1,130 +1,17 @@
-/* eslint-disable @typescript-eslint/ban-ts-comment */
-import * as pvutils from "pvutils";
-import { HexBlockJson, HexBlockParams, HexBlock } from "../HexBlock";
-import { IDerConvertible } from "../types";
-import { ValueBlock, ValueBlockJson, ValueBlockParams } from "../ValueBlock";
-import { powers2, digitsString } from "./constants";
-
-function viewAdd(first: Uint8Array, second: Uint8Array): Uint8Array {
-  //#region Initial variables
-  const c = new Uint8Array([0]);
-
-  const firstView = new Uint8Array(first);
-  const secondView = new Uint8Array(second);
-
-  let firstViewCopy = firstView.slice(0);
-  const firstViewCopyLength = firstViewCopy.length - 1;
-  const secondViewCopy = secondView.slice(0);
-  const secondViewCopyLength = secondViewCopy.length - 1;
-
-  let value = 0;
-
-  const max = (secondViewCopyLength < firstViewCopyLength) ? firstViewCopyLength : secondViewCopyLength;
-
-  let counter = 0;
-  //#endregion
-  for (let i = max; i >= 0; i--, counter++) {
-    switch (true) {
-      case (counter < secondViewCopy.length):
-        value = firstViewCopy[firstViewCopyLength - counter] + secondViewCopy[secondViewCopyLength - counter] + c[0];
-        break;
-      default:
-        value = firstViewCopy[firstViewCopyLength - counter] + c[0];
-    }
-
-    c[0] = value / 10;
-
-    switch (true) {
-      case (counter >= firstViewCopy.length):
-        firstViewCopy = pvutils.utilConcatView(new Uint8Array([value % 10]), firstViewCopy);
-        break;
-      default:
-        firstViewCopy[firstViewCopyLength - counter] = value % 10;
-    }
-  }
-
-  if (c[0] > 0)
-    firstViewCopy = pvutils.utilConcatView(c, firstViewCopy);
-
-  return firstViewCopy;
-}
-
-function power2(n: number): Uint8Array {
-  if (n >= powers2.length) {
-    for (let p = powers2.length; p <= n; p++) {
-      const c = new Uint8Array([0]);
-      let digits = (powers2[p - 1]).slice(0);
-
-      for (let i = (digits.length - 1); i >= 0; i--) {
-        const newValue = new Uint8Array([(digits[i] << 1) + c[0]]);
-        c[0] = newValue[0] / 10;
-        digits[i] = newValue[0] % 10;
-      }
-
-      if (c[0] > 0)
-        digits = pvutils.utilConcatView(c, digits);
-
-      powers2.push(digits);
-    }
-  }
-
-  return powers2[n];
-}
-
-function viewSub(first: Uint8Array, second: Uint8Array): Uint8Array {
-  //#region Initial variables
-  let b = 0;
-
-  const firstView = new Uint8Array(first);
-  const secondView = new Uint8Array(second);
-
-  const firstViewCopy = firstView.slice(0);
-  const firstViewCopyLength = firstViewCopy.length - 1;
-  const secondViewCopy = secondView.slice(0);
-  const secondViewCopyLength = secondViewCopy.length - 1;
-
-  let value;
-
-  let counter = 0;
-  //#endregion
-  for (let i = secondViewCopyLength; i >= 0; i--, counter++) {
-    value = firstViewCopy[firstViewCopyLength - counter] - secondViewCopy[secondViewCopyLength - counter] - b;
-
-    switch (true) {
-      case (value < 0):
-        b = 1;
-        firstViewCopy[firstViewCopyLength - counter] = value + 10;
-        break;
-      default:
-        b = 0;
-        firstViewCopy[firstViewCopyLength - counter] = value;
-    }
-  }
-
-  if (b > 0) {
-    for (let i = (firstViewCopyLength - secondViewCopyLength + 1); i >= 0; i--, counter++) {
-      value = firstViewCopy[firstViewCopyLength - counter] - b;
-
-      if (value < 0) {
-        b = 1;
-        firstViewCopy[firstViewCopyLength - counter] = value + 10;
-      }
-      else {
-        b = 0;
-        firstViewCopy[firstViewCopyLength - counter] = value;
-        break;
-      }
-    }
-  }
-
-  return firstViewCopy.slice();
-}
+import { int } from "@peculiar/utils";
+import { type HexBlockJson, type HexBlockParams, HexBlock } from "../HexBlock";
+import type { IDerConvertible } from "../types";
+import { ValueBlock, type ValueBlockJson, type ValueBlockParams } from "../ValueBlock";
+import { bytesToSignedBigInt } from "./integerUtils";
+import type { FromBerContext } from "../parser";
+import { checkPrimitiveEncoding } from "../der";
+import { report } from "./der";
 
 export interface ILocalIntegerValueBlock {
   value: number;
 }
 
-export interface LocalIntegerValueBlockParams extends HexBlockParams, ValueBlockParams, Partial<ILocalIntegerValueBlock> { }
+export interface LocalIntegerValueBlockParams extends HexBlockParams, ValueBlockParams, Partial<ILocalIntegerValueBlock> {}
 
 export interface LocalIntegerValueBlockJson extends HexBlockJson, ValueBlockJson {
   valueDec: number;
@@ -140,7 +27,8 @@ export class LocalIntegerValueBlock extends HexBlock(ValueBlock) implements IDer
       this.isHexOnly = false;
 
       if (this.valueHexView.length > 0) {
-        this._valueDec = pvutils.utilDecodeTC.call(this);
+        if (!int.isMinimal(this.valueHexView)) this.warnings.push("Needlessly long format");
+        this._valueDec = int.decode(this.valueHexView);
       }
     }
   }
@@ -162,10 +50,7 @@ export class LocalIntegerValueBlock extends HexBlock(ValueBlock) implements IDer
 
   private _valueDec = 0;
 
-  constructor({
-    value,
-    ...parameters
-  }: LocalIntegerValueBlockParams = {}) {
+  constructor({ value, ...parameters }: LocalIntegerValueBlockParams = {}) {
     super(parameters);
 
     if (parameters.valueHex) {
@@ -178,10 +63,11 @@ export class LocalIntegerValueBlock extends HexBlock(ValueBlock) implements IDer
   }
 
   public set valueDec(v: number) {
-    this._valueDec = v;
+    if (!Number.isInteger(v)) throw new RangeError(`Integer value must be an integer, got ${v}`);
 
+    this.valueHexView = int.encode(BigInt(v));
     this.isHexOnly = false;
-    this.valueHexView = new Uint8Array(pvutils.utilEncodeTC(v));
+    this._valueDec = v;
   }
 
   public get valueDec(): number {
@@ -190,19 +76,16 @@ export class LocalIntegerValueBlock extends HexBlock(ValueBlock) implements IDer
 
   public fromDER(inputBuffer: ArrayBuffer, inputOffset: number, inputLength: number, expectedLength = 0): number {
     const offset = this.fromBER(inputBuffer, inputOffset, inputLength);
-    if (offset === -1)
-      return offset;
+    if (offset === -1) return offset;
 
     const view = this.valueHexView;
 
-    if ((view[0] === 0x00) && ((view[1] & 0x80) !== 0)) {
+    if (view[0] === 0x00 && (view[1] & 0x80) !== 0) {
       this.valueHexView = view.subarray(1);
-    }
-    else {
+    } else {
       if (expectedLength !== 0) {
         if (view.length < expectedLength) {
-          if ((expectedLength - view.length) > 1)
-            expectedLength = view.length + 1;
+          if (expectedLength - view.length > 1) expectedLength = view.length + 1;
 
           this.valueHexView = view.subarray(expectedLength - view.length);
         }
@@ -216,7 +99,7 @@ export class LocalIntegerValueBlock extends HexBlock(ValueBlock) implements IDer
     const view = this.valueHexView;
 
     switch (true) {
-      case ((view[0] & 0x80) !== 0):
+      case (view[0] & 0x80) !== 0:
         {
           const updatedView = new Uint8Array(this.valueHexView.length + 1);
 
@@ -226,7 +109,7 @@ export class LocalIntegerValueBlock extends HexBlock(ValueBlock) implements IDer
           this.valueHexView = updatedView;
         }
         break;
-      case ((view[0] === 0x00) && ((view[1] & 0x80) === 0)):
+      case view[0] === 0x00 && (view[1] & 0x80) === 0:
         {
           this.valueHexView = this.valueHexView.subarray(1);
         }
@@ -237,10 +120,18 @@ export class LocalIntegerValueBlock extends HexBlock(ValueBlock) implements IDer
     return this.toBER(sizeOnly);
   }
 
-  public override fromBER(inputBuffer: ArrayBuffer, inputOffset: number, inputLength: number): number {
-    const resultOffset = super.fromBER(inputBuffer, inputOffset, inputLength);
+  public override fromBER(inputBuffer: ArrayBuffer | Uint8Array, inputOffset: number, inputLength: number, context?: FromBerContext): number {
+    const resultOffset = super.fromBER(inputBuffer, inputOffset, inputLength, context);
     if (resultOffset === -1) {
       return resultOffset;
+    }
+
+    if (context?.encodingRules === "DER") {
+      const issue = checkPrimitiveEncoding(2, false, this.valueHexView);
+      if (issue) {
+        this.error = report(context, issue);
+        return -1;
+      }
     }
 
     this.setValueHex();
@@ -249,9 +140,7 @@ export class LocalIntegerValueBlock extends HexBlock(ValueBlock) implements IDer
   }
 
   public override toBER(sizeOnly?: boolean): ArrayBuffer {
-    return sizeOnly
-      ? new ArrayBuffer(this.valueHexView.length)
-      : this.valueHexView.slice().buffer;
+    return sizeOnly ? new ArrayBuffer(this.valueHexView.length) : this.valueHexView.slice().buffer;
   }
 
   public override toJSON(): LocalIntegerValueBlockJson {
@@ -262,69 +151,27 @@ export class LocalIntegerValueBlock extends HexBlock(ValueBlock) implements IDer
   }
 
   public override toString(): string {
-    //#region Initial variables
-    const firstBit = (this.valueHexView.length * 8) - 1;
-
-    let digits = new Uint8Array((this.valueHexView.length * 8) / 3);
-    let bitNumber = 0;
-    let currentByte;
-
-    const asn1View = this.valueHexView;
-
-    let result = "";
-
-    let flag = false;
-    //#endregion
-    //#region Calculate number
-    for (let byteNumber = (asn1View.byteLength - 1); byteNumber >= 0; byteNumber--) {
-      currentByte = asn1View[byteNumber];
-
-      for (let i = 0; i < 8; i++) {
-        if ((currentByte & 1) === 1) {
-          switch (bitNumber) {
-            case firstBit:
-              digits = viewSub(power2(bitNumber), digits);
-              result = "-";
-              break;
-            default:
-              digits = viewAdd(digits, power2(bitNumber));
-          }
-        }
-
-        bitNumber++;
-        currentByte >>= 1;
-      }
-    }
-    //#endregion
-    //#region Print number
-    for (let i = 0; i < digits.length; i++) {
-      if (digits[i])
-        flag = true;
-
-      if (flag)
-        result += digitsString.charAt(digits[i]);
-    }
-
-    if (flag === false)
-      result += digitsString.charAt(0);
-    //#endregion
-
-    return result;
+    return bytesToSignedBigInt(this.valueHexView).toString(10);
   }
-
 }
+
+/** @internal */
+export const ORIGINAL_LOCAL_INTEGER_TO_BER = LocalIntegerValueBlock.prototype.toBER;
+
+/** @internal */
+export const ORIGINAL_LOCAL_INTEGER_TO_STRING = LocalIntegerValueBlock.prototype.toString;
 
 export interface LocalIntegerValueBlock {
   /**
    * @deprecated since version 3.0.0
    */
-  // @ts-ignore
-  valueBeforeDecode: ArrayBuffer;
+  get valueBeforeDecode(): ArrayBuffer;
+  set valueBeforeDecode(value: ArrayBuffer);
   /**
    * Binary data in ArrayBuffer representation
    *
    * @deprecated since version 3.0.0
    */
-  // @ts-ignore
-  valueHex: ArrayBuffer;
+  get valueHex(): ArrayBuffer;
+  set valueHex(value: ArrayBuffer);
 }

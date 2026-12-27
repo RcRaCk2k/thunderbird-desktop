@@ -51,6 +51,7 @@
 #include "nsHashPropertyBag.h"
 #include "nsMailChannel.h"
 
+#include "mozilla/Atomics.h"
 #include "mozilla/Monitor.h"
 
 class nsIMAPMessagePartID;
@@ -214,7 +215,7 @@ class nsImapProtocol : public nsIImapProtocol,
   // used to start fetching a message.
   void GetShouldDownloadAllHeaders(bool* aResult);
   void GetArbitraryHeadersToDownload(nsCString& aResult);
-  virtual void AdjustChunkSize();
+  void AdjustChunkSize(int32_t aBytesFetched, double aElapsedSecs);
   virtual void FetchMessage(const nsCString& messageIds,
                             nsIMAPeFetchFields whatToFetch,
                             const char* fetchModifier = nullptr,
@@ -231,6 +232,10 @@ class nsImapProtocol : public nsIImapProtocol,
       const char* contentType);  // some downloads are header only
   virtual void HandleMessageDownLoadLine(const char* line, bool isPartialLine,
                                          char* lineCopy = nullptr);
+  bool TryBulkDownloadLiteral(int32_t aBytesRemaining, int32_t aOrigin,
+                              int32_t aTotalDownloadSize,
+                              bool aSingleMessageFetch,
+                              int32_t& aBytesConsumed);
   virtual void NormalMessageEndDownload();
   virtual void AbortMessageDownLoad();
   virtual void PostLineDownLoadEvent(const char* line, ImapUid uid);
@@ -370,6 +375,9 @@ class nsImapProtocol : public nsIImapProtocol,
 
  private:
   virtual ~nsImapProtocol();
+  void WaitForChannelResume();
+  void HandleSocketReadResult(nsresult rv);
+
   // the following flag is used to determine when a url is currently being run.
   // It is cleared when we finish processng a url and it is set whenever we call
   // Load on a url
@@ -391,6 +399,9 @@ class nsImapProtocol : public nsIImapProtocol,
   nsCString m_trashFolderPath;
   // Resolved lazily and reset for each URL or mailbox discovery.
   nsCString m_canonicalTrashFolderPath;
+  // whether the trash folder path is one the user picked as trash, in which
+  // case the folder the server reports as \Trash special-use is not used
+  bool m_trashFolderPicked{false};
 
   /** The socket connection to the IMAP server. */
   nsCOMPtr<nsISocketTransport> m_transport;
@@ -424,9 +435,7 @@ class nsImapProtocol : public nsIImapProtocol,
   PRThread* m_thread;
   // used to notify the arrival of a new url to be processed
   mozilla::ReentrantMonitor m_urlReadyToRunMonitor;
-  mozilla::ReentrantMonitor m_pseudoInterruptMonitor;
   mozilla::ReentrantMonitor m_dataMemberMonitor;
-  mozilla::ReentrantMonitor m_threadDeathMonitor;
   mozilla::ReentrantMonitor m_waitForBodyIdsMonitor;
   mozilla::ReentrantMonitor m_fetchBodyListMonitor;
   mozilla::ReentrantMonitor m_passwordReadyMonitor;
@@ -530,18 +539,18 @@ class nsImapProtocol : public nsIImapProtocol,
   nsresult SendData(const char* dataBuffer, bool aSuppressLogging = false);
 
   // state ported over from 4.5
-  bool m_pseudoInterrupted;
+  mozilla::Atomic<bool, mozilla::ReleaseAcquire> m_pseudoInterrupted{false};
   bool m_active;
   bool m_folderNeedsSubscribing;
   bool m_folderNeedsACLRefreshed;
 
-  bool m_threadShouldDie;
+  mozilla::Atomic<bool, mozilla::ReleaseAcquire> m_threadShouldDie{false};
 
   // use to prevent re-entering TellThreadToDie.
   bool m_inThreadShouldDie;
   // If the UI thread has signalled the IMAP thread to die, and the
   // connection has timed out, this will be set to FALSE.
-  bool m_safeToCloseConnection;
+  mozilla::Atomic<bool, mozilla::ReleaseAcquire> m_safeToCloseConnection{false};
 
   RefPtr<nsImapFlagAndUidState> m_flagState;
   nsMsgBiffState m_currentBiffState;
@@ -655,9 +664,6 @@ class nsImapProtocol : public nsIImapProtocol,
   bool RetryUrl();
 
   nsresult GlobalInitialization();
-  nsresult Configure(int32_t TooFastTime, int32_t IdealTime,
-                     int32_t ChunkAddSize, int32_t ChunkSize,
-                     int32_t ChunkThreshold, bool FetchByChunks);
   // Whether a user is waiting on the running url and can answer for it.
   bool IsInteractive();
   // End Process AuthenticatedState Url helper methods
@@ -697,14 +703,8 @@ class nsImapProtocol : public nsIImapProtocol,
   bool m_isGmailServer;
   nsTArray<nsCString> mCustomDBHeaders;
   nsTArray<nsCString> mCustomHeaders;
-  bool m_trackingTime;
-  PRTime m_startTime;
-  PRTime m_endTime;
   PRTime m_lastActiveTime;
-  int32_t m_tooFastTime;
-  int32_t m_idealTime;
-  int32_t m_chunkAddSize;
-  int32_t m_chunkStartSize;
+  bool m_adaptChunkSize;
   bool m_fetchByChunks;
   bool m_sendID;
   int32_t m_curFetchSize;
@@ -723,6 +723,11 @@ class nsImapProtocol : public nsIImapProtocol,
   nsTHashMap<nsCStringHashKey, int32_t> m_standardListMailboxes;
   // mapping between special xlist mailboxes and the corresponding folder flags
   nsTHashMap<nsCStringHashKey, int32_t> m_specialXListMailboxes;
+  // canonical path of the mailbox the server reports as \Trash special-use,
+  // set while listing mailboxes and so known even if it is not subscribed
+  nsCString m_specialUseTrashPath;
+  // whether that mailbox has been discovered, as opposed to merely listed
+  bool m_specialUseTrashDiscovered{false};
 
   nsCOMPtr<nsIImapHostSessionList> m_hostSessionList;
 
@@ -848,7 +853,7 @@ class nsImapMockChannel : public nsIImapMockChannel,
   bool mWritingToCache;
 
   mozilla::Monitor mSuspendedMonitor;
-  bool mSuspended;
+  mozilla::Atomic<bool, mozilla::ReleaseAcquire> mSuspended;
 
   nsresult ResumeAndNotifyOne();
 

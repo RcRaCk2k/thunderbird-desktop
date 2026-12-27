@@ -31,7 +31,7 @@ pub struct ShaderRuntimeChecks {
     pub force_loop_bounding: bool,
     /// If false, the caller **MUST** ensure that in all passed shaders every function operating
     /// on a ray query must obey these rules (functions using wgsl naming)
-    /// - `rayQueryInitialize` must have called before `rayQueryProceed`
+    /// - `rayQueryInitialize` must have called before `rayQueryProceed` or `rayQueryGetCurrentTMax`
     /// - `rayQueryProceed` must have been called, returned true and have hit an AABB before
     ///   `rayQueryGenerateIntersection` is called
     /// - `rayQueryProceed` must have been called, returned true and have hit a triangle before
@@ -62,29 +62,19 @@ impl ShaderRuntimeChecks {
     /// Creates a new configuration where the shader is fully checked.
     #[must_use]
     pub const fn checked() -> Self {
-        unsafe { Self::all(true) }
+        Self::all(true)
     }
 
     /// Creates a new configuration where none of the checks are performed.
-    ///
-    /// # Safety
-    ///
-    /// See the documentation for the `set_*` methods for the safety requirements
-    /// of each sub-configuration.
     #[must_use]
     pub const fn unchecked() -> Self {
-        unsafe { Self::all(false) }
+        Self::all(false)
     }
 
     /// Creates a new configuration where all checks are enabled or disabled. To safely
     /// create a configuration with all checks enabled, use [`ShaderRuntimeChecks::checked`].
-    ///
-    /// # Safety
-    ///
-    /// See the documentation for the `set_*` methods for the safety requirements
-    /// of each sub-configuration.
     #[must_use]
-    pub const unsafe fn all(all_checks: bool) -> Self {
+    pub const fn all(all_checks: bool) -> Self {
         Self {
             bounds_checks: all_checks,
             force_loop_bounding: all_checks,

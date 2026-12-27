@@ -994,64 +994,85 @@ add_task(async function test_joinMeetingButtonUsesConference() {
   const cases = [
     {
       name: "a CONFERENCE URL",
-      conference: conferenceUrl,
+      conferenceUrls: [conferenceUrl],
       description: "",
       expected: conferenceUrl,
     },
     {
+      name: "the first of two CONFERENCE URLs",
+      conferenceUrls: [conferenceUrl, "https://meet.example.com/room-2"],
+      description: zoomUrl,
+      expected: conferenceUrl,
+    },
+    {
       name: "a CONFERENCE URL over a description link",
-      conference: conferenceUrl,
+      conferenceUrls: [conferenceUrl],
       description: zoomUrl,
       expected: conferenceUrl,
     },
     {
       name: "a tel: CONFERENCE over a description link",
-      conference: phoneConference,
+      conferenceUrls: [phoneConference],
       description: zoomUrl,
       expected: phoneConference,
     },
     {
       name: "a description link for a CONFERENCE scheme without a handler",
-      conference: "zoommtg://zoom.us/join?confno=123456789",
+      conferenceUrls: ["zoommtg://zoom.us/join?confno=123456789"],
       description: zoomUrl,
       expected: zoomUrl,
     },
     {
       name: "a description link for an invalid CONFERENCE",
-      conference: invalidConference,
+      conferenceUrls: [invalidConference],
+      description: zoomUrl,
+      expected: zoomUrl,
+    },
+    {
+      name: "a description link when the first CONFERENCE is invalid",
+      conferenceUrls: [invalidConference, conferenceUrl],
       description: zoomUrl,
       expected: zoomUrl,
     },
     {
       name: "a description link for a data: CONFERENCE",
-      conference: "data:text/plain,Dial in on 555-0123",
+      conferenceUrls: ["data:text/plain,Dial in on 555-0123"],
       description: zoomUrl,
       expected: zoomUrl,
     },
     {
       name: "a description link for a blocked CONFERENCE scheme",
-      conference: "webcal://meet.example.com/calendar.ics",
+      conferenceUrls: ["webcal://meet.example.com/calendar.ics"],
       description: zoomUrl,
       expected: zoomUrl,
     },
     {
       name: "no link",
-      conference: invalidConference,
+      conferenceUrls: [invalidConference],
       description: "",
       expected: null,
     },
   ];
   const joinMeetingButton = dialog.querySelector("#joinMeeting");
 
-  for (const { name, conference, description, expected } of cases) {
+  for (const { name, conferenceUrls, description, expected } of cases) {
     const original = await createEvent({
       name: "Conference Event",
       calendar,
       description,
     });
+
     const event = original.clone();
-    event.setProperty("CONFERENCE", conference);
+    const conferences = conferenceUrls.map(url => {
+      const conference = cal.icsService.createIcalProperty("CONFERENCE");
+      conference.value = url;
+
+      return conference;
+    });
+
+    event.setIcalProperties("CONFERENCE", conferences);
     await calendar.modifyItem(event, original);
+
     dialog.setCalendarEvent(event);
     await dialog.show();
 
@@ -1258,51 +1279,30 @@ add_task(async function testAttendeesRowVisibility() {
 });
 
 add_task(async function testAttendeesRowData() {
-  calendar.setProperty(
-    "organizerId",
-    cal.email.prependMailTo("john@example.com")
-  );
-
-  const calendarEventData = {
-    location: "foobar",
-    name: "Physical location",
-    description: "Foo",
-    categories: ["TEST"],
+  const email = "john@example.com";
+  const event = await createEvent({
     calendar,
-    attendees: [
-      {
-        commonName: "",
-        id: "mailto:john@example.com",
-        role: "OPT-PARTICIPANT",
-        participationStatus: "ACCEPTED",
-        isOrganizer: false,
-      },
-    ],
-    isEvent: () => true,
-  };
-  const calEvent = await createEvent(calendarEventData);
-  dialog.setCalendarEvent(calEvent);
+    attendees: [{ id: `mailto:${email}` }],
+  });
+  dialog.setCalendarEvent(event);
   await dialog.show();
 
-  const attendeesRow = dialog.querySelector("calendar-dialog-attendees-row");
-
-  await TestUtils.waitForCondition(
-    () => BrowserTestUtils.isVisible(attendeesRow),
-    "Attendees row should be visible"
+  const attendeesList = dialog.querySelector(
+    "calendar-dialog-attendees-row .attendees-list"
+  );
+  const attendee = await BrowserTestUtils.waitForMutationCondition(
+    attendeesList,
+    { childList: true },
+    list => list.querySelector("calendar-dialog-attendee"),
+    { msg: "The attendee should be displayed in the list" }
   );
 
-  Assert.ok(
-    BrowserTestUtils.isHidden(attendeesRow.querySelector(".attendee-name")),
-    "The attendee name should be hidden"
-  );
   Assert.equal(
-    attendeesRow.querySelector(".attendee-email").textContent,
-    "john@example.com",
-    "Should show the correct email"
+    attendee.shadowRoot.querySelector(".attendee-primary").textContent,
+    email,
+    "The primary field should show the attendee's email address"
   );
 
-  // Clean up.
-  calendar.setProperty("organizerId", "");
   resetDialog();
 });
 
@@ -1335,25 +1335,22 @@ add_task(async function testAttendeesRowOrganizer() {
     "The organizer should be displayed in the attendee list"
   );
 
-  let displayedAttendees = attendeesList.querySelectorAll("li");
-
-  Assert.equal(displayedAttendees.length, 1, "Should display one attendee");
+  let attendeeRoot = attendeesList.querySelector(
+    "calendar-dialog-attendee"
+  ).shadowRoot;
   Assert.equal(
-    displayedAttendees[0].querySelector(".attendee-name").textContent,
+    attendeeRoot.querySelector(".attendee-primary").textContent,
     "Event Organizer",
-    "Should display the organizer's name"
+    "The primary field should show the organizer's name"
   );
   Assert.equal(
-    displayedAttendees[0]
-      .querySelector(".attendee-label")
-      .getAttribute("data-l10n-id"),
+    document.l10n.getAttributes(attendeeRoot.querySelector(".attendee-label"))
+      .id,
     "calendar-dialog-attendee-organizer",
     "Should identify the attendee as the organizer"
   );
   Assert.ok(
-    BrowserTestUtils.isHidden(
-      displayedAttendees[0].querySelector(".attendee-icon")
-    ),
+    BrowserTestUtils.isHidden(attendeeRoot.querySelector(".attendee-rsvp")),
     "Should not display a participation status for an organizer who isn't an attendee"
   );
 
@@ -1390,25 +1387,21 @@ add_task(async function testAttendeesRowOrganizer() {
     "The organizer who is also an attendee should be displayed once"
   );
 
-  displayedAttendees = attendeesList.querySelectorAll("li");
+  attendeeRoot = attendeesList.querySelector(
+    "calendar-dialog-attendee"
+  ).shadowRoot;
 
   Assert.equal(
-    displayedAttendees.length,
-    1,
-    "Should not duplicate an organizer who is also an attendee"
+    document.l10n.getAttributes(attendeeRoot.querySelector(".attendee-label"))
+      .id,
+    "calendar-dialog-attendee-organizer",
+    "The role label should identify the attendee as the organizer"
   );
   Assert.equal(
-    displayedAttendees[0]
-      .querySelector(".attendee-label")
-      .getAttribute("data-l10n-id"),
-    "calendar-dialog-attendee-organizer",
-    "Should identify the attendee as the organizer"
-  );
-  Assert.ok(
-    displayedAttendees[0]
-      .querySelector(".attendee-icon")
-      .classList.contains("attending"),
-    "Should preserve the organizer attendee's participation status"
+    document.l10n.getAttributes(attendeeRoot.querySelector(".attendee-rsvp"))
+      .id,
+    "calendar-dialog-icon-attending",
+    "The RSVP icon should show that the organizer is attending"
   );
 
   const storedEvent = await calendar.getItem(event.id);
@@ -1701,6 +1694,97 @@ add_task(async function test_userAttendanceResponse() {
     acceptanceWidget.shadowRoot.querySelector("input:checked").value,
     "TENTATIVE",
     "Maybe should be checked in the acceptance widget"
+  );
+
+  delete browser.contentWindow.doTransaction;
+
+  // Clean up.
+  calendar.setProperty("organizerId", "");
+  resetDialog();
+});
+
+add_task(async function test_userAttendanceResponsePreservesOrganizer() {
+  // We set the calendar organizer as the same email as the attendee below.
+  calendar.setProperty(
+    "organizerId",
+    cal.email.prependMailTo("john@example.com")
+  );
+
+  const acceptanceWidget = dialog.querySelector("calendar-dialog-acceptance");
+  let statusPromise = BrowserTestUtils.waitForAttribute(
+    "status",
+    acceptanceWidget
+  );
+
+  const organizer = new CalAttendee();
+  organizer.id = "mailto:organizer@example.com";
+
+  const calendarEventData = {
+    name: "Physical location",
+    calendar,
+    organizer,
+    attendees: [
+      {
+        commonName: "",
+        id: "mailto:john@example.com",
+        role: "REQ-PARTICIPANT",
+        participationStatus: "ACCEPTED",
+        isOrganizer: false,
+      },
+    ],
+    isEvent: () => true,
+  };
+
+  const calEvent = await createEvent(calendarEventData);
+  dialog.setCalendarEvent(calEvent);
+  await dialog.show();
+  await statusPromise;
+
+  // Acceptance widget should have "going" checked.
+  Assert.equal(
+    acceptanceWidget.shadowRoot.querySelector("input:checked").value,
+    "ACCEPTED",
+    "Going should be checked in the acceptance widget"
+  );
+
+  browser.contentWindow.doTransaction = async (
+    action,
+    newEvent,
+    targetCalendar,
+    oldEvent,
+    listeners
+  ) => {
+    Assert.equal(action, "modify", "Transaction should be of the correct type");
+    listeners.onTransactionComplete(newEvent.clone());
+  };
+
+  // Clicking "maybe" should fire setEventResponse and update the status attribute of
+  // the acceptance widget.
+  const setEventReponseEvent = BrowserTestUtils.waitForEvent(
+    acceptanceWidget,
+    "setEventResponse"
+  );
+  statusPromise = BrowserTestUtils.waitForAttribute("status", acceptanceWidget);
+  await new Promise(resolve => setTimeout(resolve));
+  const maybeLabel =
+    acceptanceWidget.shadowRoot.querySelector('label[for="maybe"]');
+  maybeLabel.scrollIntoView({ block: "nearest", behavior: "instant" });
+  EventUtils.synthesizeMouseAtCenter(maybeLabel, {}, browser.contentWindow);
+  await setEventReponseEvent;
+  await statusPromise;
+  Assert.equal(
+    acceptanceWidget.getAttribute("status"),
+    "TENTATIVE",
+    "Acceptance widget should have TENTATIVE as status attribute value"
+  );
+
+  const attendeesRow = dialog.querySelector("calendar-dialog-attendees-row");
+  await TestUtils.waitForTick();
+
+  Assert.equal(
+    attendeesRow.querySelectorAll(".attendees-list li").length,
+    2,
+    "Should still have two attendees"
   );
 
   delete browser.contentWindow.doTransaction;
@@ -2072,4 +2156,57 @@ add_task(async function test_editButtonDisabledState() {
   } else {
     calendar.setProperty("capabilities.events.supported", originalCapability);
   }
+});
+
+add_task(async function test_updateRemindersFailure() {
+  let resolvers = Promise.withResolvers();
+
+  const event = await createEvent({
+    name: "Test updating reminders",
+    calendar,
+    alarms: [createAlarmFromDuration("-PT1H")],
+  });
+  dialog.setCalendarEvent(event, async () => {
+    resolvers.resolve();
+    throw new Error("This transaction shall not succeed");
+  });
+
+  await dialog.show();
+
+  const remindersRow = dialog.querySelector("calendar-dialog-reminders-row");
+
+  info("Try to clear reminders...");
+  const updateEvent = new CustomEvent("update-reminders", {
+    bubbles: true,
+    detail: {
+      reminders: [],
+    },
+  });
+  dialog.dispatchEvent(updateEvent);
+
+  await resolvers.promise;
+  // Let the throw actually happen.
+  await TestUtils.waitForTick();
+
+  Assert.equal(
+    remindersRow.querySelectorAll("li").length,
+    1,
+    "Should be showing one reminder"
+  );
+
+  resolvers = Promise.withResolvers();
+  info("Trying once is never, so try again...");
+  dialog.dispatchEvent(updateEvent);
+
+  await resolvers.promise;
+  // Once again, the actual throw needs to propagate.
+  await TestUtils.waitForTick();
+
+  Assert.equal(
+    remindersRow.querySelectorAll("li").length,
+    1,
+    "Should still be showing one reminder"
+  );
+
+  resetDialog();
 });

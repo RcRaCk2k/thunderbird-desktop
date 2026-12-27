@@ -32,7 +32,10 @@ import { rootReducer } from "moz-src:///comm/mail/base/content/state/store.mjs";
  * @property {Record<string, boolean>} [enabledRows] - Optional row enabled state.
  * @property {string} [videoUrl] - The video URL entered in the Video row or
  *   loaded from the event.
+ * @property {string} [location] - The location text entered in the Location
+ *   row or loaded from the event.
  * @property {CalendarEventAvailability} [availability] - Unsaved availability.
+ * @property {CalendarEventPrivacy} [privacy] - Unsaved privacy.
  * @property {string} [title] - The event title.
  * @property {string} [description] - The Description document as HTML.
  * @property {string[]} [categories] - Selected category names in draft order.
@@ -40,8 +43,8 @@ import { rootReducer } from "moz-src:///comm/mail/base/content/state/store.mjs";
  *   Category order does not count as a change.
  * @property {?CalendarEventDateTimeSnapshot} [start] - The start date and time.
  * @property {?CalendarEventDateTimeSnapshot} [end] - The end date and time.
- * @property {CalendarEventGuestSnapshot[]} [attendees] - The event attendees.
- * @property {?CalendarEventGuestSnapshot} [organizer] - The event organizer.
+ * @property {CalendarEventAttendeeSnapshot[]} [attendees] - The event attendees.
+ * @property {?CalendarEventAttendeeSnapshot} [organizer] - The event organizer.
  */
 
 /**
@@ -120,8 +123,8 @@ export function createInitialCalendarEventDraft() {
  * The source session keeps the event and occurrence IDs. The draft has its own
  * calendar ID so a selection can change the destination without changing the
  * identity of the saved event. Copies category names, or uses an empty array
- * if the source has none. Copies the video URL, and turns Video on only when
- * the source has one.
+ * if the source has none. Copies the video URL and the location, and turns
+ * Video or Location on only when the source has one.
  *
  * @param {CalendarEventSourceSnapshot} snapshot - The loaded source data.
  * @returns {CalendarEventDraft} A separate copy of the editable values.
@@ -134,7 +137,9 @@ export function cloneDraftFromSourceSnapshot(snapshot) {
     categories = [],
     description,
     end,
+    location: locationText = "",
     organizer = null,
+    privacy = "default",
     start,
     title,
     videoUrl = "",
@@ -147,11 +152,13 @@ export function cloneDraftFromSourceSnapshot(snapshot) {
     categories,
     ...(description !== undefined && { description }),
     end,
+    location: locationText,
     organizer,
     start,
+    privacy,
     title,
     videoUrl,
-    enabledRows: { video: videoUrl != "" },
+    enabledRows: { video: videoUrl != "", location: locationText != "" },
   });
 }
 

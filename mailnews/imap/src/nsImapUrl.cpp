@@ -25,6 +25,7 @@
 #include "nsURLHelper.h"
 #include "mozilla/Logging.h"
 #include <algorithm>
+#include <charconv>
 
 using namespace mozilla;
 extern LazyLogModule IMAPCache;  // defined in nsImapProtocol.cpp
@@ -258,6 +259,80 @@ NS_IMETHODIMP nsImapUrl::CreateSearchCriteriaString(char** aResult) {
 
 static bool IsControlCharacter(unsigned char aChar) {
   return aChar < 0x20 || aChar == 0x7f;
+}
+
+/**
+ * Parses a literal size prefix " {N}" CRLF in search criteria, as written by
+ * nsMsgSearchAdapter::EncodeImapValue().
+ *
+ * @param aBegin - The start of the search criteria.
+ * @param aBrace - The position of a '{' outside quoted strings.
+ * @param aEnd - The end of the search criteria.
+ * @param aData - Set to the start of the literal data.
+ * @param aLength - Set to N, or to SIZE_MAX if N doesn't fit.
+ * @returns whether there is a literal size prefix at aBrace.
+ */
+static bool ParseLiteralPrefix(const char* aBegin, const char* aBrace,
+                               const char* aEnd, const char** aData,
+                               size_t* aLength) {
+  if (aBrace == aBegin || aBrace[-1] != ' ') {
+    return false;
+  }
+  const char* digits = aBrace + 1;
+  auto [digitsEnd, error] = std::from_chars(digits, aEnd, *aLength);
+  if (digitsEnd == digits ||
+      !StringBeginsWith(Substring(digitsEnd, aEnd), "}\r\n"_ns)) {
+    return false;
+  }
+  if (error != std::errc()) {
+    *aLength = SIZE_MAX;
+  }
+  *aData = digitsEnd + 3;
+  return true;
+}
+
+/**
+ * Returns whether the search criteria can be sent to the server as part of a
+ * single SEARCH command. Control characters are only allowed as the CRLF
+ * ending a literal size prefix, which is followed by N octets of data.
+ */
+static bool IsValidSearchCriteria(const nsACString& aCriteria) {
+  const char* begin = aCriteria.BeginReading();
+  const char* end = aCriteria.EndReading();
+  const char* cur = begin;
+  bool quoted = false;
+  while (cur < end) {
+    unsigned char c = *cur++;
+    if (quoted) {
+      if (c == '\\' && cur < end) {
+        c = *cur++;
+      } else if (c == '"') {
+        quoted = false;
+      }
+      if (IsControlCharacter(c)) {
+        return false;
+      }
+      continue;
+    }
+    if (c == '"') {
+      quoted = true;
+      continue;
+    }
+    const char* data;
+    size_t length;
+    if (c == '{' && ParseLiteralPrefix(begin, cur - 1, end, &data, &length)) {
+      if (!length || length > size_t(end - data) ||
+          std::any_of(data, data + length, IsControlCharacter)) {
+        return false;
+      }
+      cur = data + length;
+      continue;
+    }
+    if (IsControlCharacter(c)) {
+      return false;
+    }
+  }
+  return true;
 }
 
 /**
@@ -1115,37 +1190,54 @@ void nsImapUrl::ParseFolderPath(char** resultingCanonicalPath) {
 }
 
 void nsImapUrl::ParseSearchCriteriaString() {
+  PR_FREEIF(m_searchCriteriaString);
   if (m_tokenPlaceHolder) {
-    int quotedFlag = false;
+    bool quoted = false;
 
     // skip initial separator
     while (*m_tokenPlaceHolder == *IMAP_URL_TOKEN_SEPARATOR)
       m_tokenPlaceHolder++;
 
     char* saveTokenPlaceHolder = m_tokenPlaceHolder;
+    const char* end = m_tokenPlaceHolder + strlen(m_tokenPlaceHolder);
 
-    //    m_searchCriteriaString = m_tokenPlaceHolder;
-
-    // looking for another separator outside quoted string
+    // looking for another separator outside quoted strings and literals
     while (*m_tokenPlaceHolder) {
-      if (*m_tokenPlaceHolder == '\\' && *(m_tokenPlaceHolder + 1) == '"')
-        m_tokenPlaceHolder++;
-      else if (*m_tokenPlaceHolder == '"')
-        quotedFlag = !quotedFlag;
-      else if (!quotedFlag &&
-               *m_tokenPlaceHolder == *IMAP_URL_TOKEN_SEPARATOR) {
+      char c = *m_tokenPlaceHolder;
+      const char* data;
+      size_t length;
+      if (quoted) {
+        if (c == '\\' && m_tokenPlaceHolder[1]) {
+          m_tokenPlaceHolder++;
+        } else if (c == '"') {
+          quoted = false;
+        }
+      } else if (c == '"') {
+        quoted = true;
+      } else if (c == '{' &&
+                 ParseLiteralPrefix(saveTokenPlaceHolder, m_tokenPlaceHolder,
+                                    end, &data, &length) &&
+                 length <= size_t(end - data)) {
+        m_tokenPlaceHolder += data - m_tokenPlaceHolder + length;
+        continue;
+      } else if (c == *IMAP_URL_TOKEN_SEPARATOR) {
         *m_tokenPlaceHolder = '\0';
         m_tokenPlaceHolder++;
         break;
       }
       m_tokenPlaceHolder++;
     }
-    m_searchCriteriaString = PL_strdup(saveTokenPlaceHolder);
+    if (*saveTokenPlaceHolder) {
+      m_searchCriteriaString = PL_strdup(saveTokenPlaceHolder);
+      // ParseUrl() already unescaped the criteria, and it is sent to the
+      // server as is.
+      if (m_searchCriteriaString &&
+          !IsValidSearchCriteria(nsDependentCString(m_searchCriteriaString))) {
+        m_validUrl = false;
+      }
+    }
     if (*m_tokenPlaceHolder == '\0') m_tokenPlaceHolder = NULL;
-
-    if (*m_searchCriteriaString == '\0') m_searchCriteriaString = (char*)NULL;
-  } else
-    m_searchCriteriaString = (char*)NULL;
+  }
   if (!m_searchCriteriaString) m_validUrl = false;
 }
 

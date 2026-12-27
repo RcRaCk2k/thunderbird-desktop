@@ -4,7 +4,6 @@
 
 /* global gSpacesToolbar */
 
-/* import-globals-from ../../../mailnews/extensions/newsblog/newsblogOverlay.js */
 /* import-globals-from globalOverlay.js */
 /* import-globals-from mailCommands.js */
 /* import-globals-from mailCore.js */
@@ -19,12 +18,17 @@ var { XPCOMUtils } = ChromeUtils.importESModule(
   "resource://gre/modules/XPCOMUtils.sys.mjs"
 );
 
+var { FeedMessageHandler } = ChromeUtils.importESModule(
+  "moz-src:///comm/mailnews/extensions/newsblog/FeedMessageHandler.mjs",
+  { global: "current" }
+);
 ChromeUtils.defineESModuleGetters(this, {
   BrowserToolboxLauncher:
     "resource://devtools/client/framework/browser-toolbox/Launcher.sys.mjs",
   MailUtils: "resource:///modules/MailUtils.sys.mjs",
   makeMozIconSrcSet: "resource:///modules/MozIconUtils.mjs",
   MimeParser: "resource:///modules/mimeParser.sys.mjs",
+  OAuth2Module: "resource:///modules/OAuth2Module.sys.mjs",
   TransportErrorUrlListener:
     "resource:///modules/TransportErrorUrlListener.sys.mjs",
   UIDensity: "resource:///modules/UIDensity.sys.mjs",
@@ -703,9 +707,15 @@ function showCommandInSpecialFolder(aCommandIds, aFolderFlag) {
     ({ displayedFolder: folder, selectedMessage: message } = tab.folderDisplay);
   }
 
-  const inSpecialFolder =
-    message?.folder?.isSpecialFolder(aFolderFlag, true) ||
-    (folder && folder.getFlag(aFolderFlag));
+  // The selected message's nearest Drafts or Templates folder decides. Only
+  // without a message does the displayed folder's own flag count.
+  const inSpecialFolder = message?.folder
+    ? !!(
+        message.folder.getNearestFlags(
+          Ci.nsMsgFolderFlags.Drafts | Ci.nsMsgFolderFlags.Templates
+        ) & aFolderFlag
+      )
+    : !!folder?.getFlag(aFolderFlag);
   if (typeof aCommandIds === "string") {
     aCommandIds = [aCommandIds];
   }
@@ -1478,6 +1488,7 @@ function GetNewMsgs(server, folder) {
   // Note that for Global Inbox folder.server != server when we want to get
   // messages for a specific account.
 
+  OAuth2Module.resetSignIn(server);
   // Whenever we do get new messages, clear the old new messages.
   folder.biffState = Ci.nsIMsgFolder.nsMsgBiffState_NoMail;
   folder.clearNewMessages();
@@ -1544,6 +1555,7 @@ function GetMessagesForAllAuthenticatedAccounts() {
         !server.passwordPromptRequired
       ) {
         if (server.type == "pop3") {
+          OAuth2Module.resetSignIn(server);
           CoalesceGetMsgsForPop3ServersByDestFolder(
             server,
             pop3DownloadServersArray,

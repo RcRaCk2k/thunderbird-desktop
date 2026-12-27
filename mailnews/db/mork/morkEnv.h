@@ -67,25 +67,18 @@ class morkEnv : public morkObject, public nsIMdbEnv {
   // mork_refs      mNode_Refs;     // refcount for strong refs + weak refs
 
   // mork_color   mBead_Color;   // ID for this bead
-  // morkHandle*  mObject_Handle;  // weak ref to handle for this object
 
  public:  // state is public because the entire Mork system is private
-  morkFactory* mEnv_Factory;  // NON-refcounted factory
-  nsIMdbHeap* mEnv_Heap;      // NON-refcounted heap
+  nsIMdbHeap* mEnv_Heap;  // NON-refcounted heap
 
   nsIMdbEnv* mEnv_SelfAsMdbEnv;
-  nsIMdbErrorHook* mEnv_ErrorHook;
-
-  morkPool* mEnv_HandlePool;  // pool for reusing handles
 
   mork_u2 mEnv_ErrorCount;
   mork_u2 mEnv_WarningCount;
 
   nsresult mEnv_ErrorCode;
 
-  mork_bool mEnv_DoTrace;
   mork_able mEnv_AutoClear;
-  mork_bool mEnv_ShouldAbort;
   mork_bool mEnv_BeVerbose;
   mork_bool mEnv_OwnsHeap;
 
@@ -95,32 +88,15 @@ class morkEnv : public morkObject, public nsIMdbEnv {
   virtual ~morkEnv();  // assert that CloseEnv() executed earlier
 
   // { ----- begin attribute methods -----
-  NS_IMETHOD GetErrorCount(mdb_count* outCount,
-                           mdb_bool* outShouldAbort) override;
-  NS_IMETHOD GetWarningCount(mdb_count* outCount,
-                             mdb_bool* outShouldAbort) override;
-
-  NS_IMETHOD GetEnvBeVerbose(mdb_bool* outBeVerbose) override;
-  NS_IMETHOD SetEnvBeVerbose(mdb_bool inBeVerbose) override;
-
-  NS_IMETHOD GetDoTrace(mdb_bool* outDoTrace) override;
-  NS_IMETHOD SetDoTrace(mdb_bool inDoTrace) override;
-
-  NS_IMETHOD GetAutoClear(mdb_bool* outAutoClear) override;
   NS_IMETHOD SetAutoClear(mdb_bool inAutoClear) override;
 
-  NS_IMETHOD GetErrorHook(nsIMdbErrorHook** acqErrorHook) override;
-  NS_IMETHOD SetErrorHook(
-      nsIMdbErrorHook* ioErrorHook) override;  // becomes referenced
-
   NS_IMETHOD GetHeap(nsIMdbHeap** acqHeap) override;
-  NS_IMETHOD SetHeap(nsIMdbHeap* ioHeap) override;  // becomes referenced
   // } ----- end attribute methods -----
 
-  NS_IMETHOD ClearErrors() override;    // clear errors beore re-entering db API
-  NS_IMETHOD ClearWarnings() override;  // clear warnings
-  NS_IMETHOD ClearErrorsAndWarnings() override;  // clear both errors & warnings
+  NS_IMETHOD ClearErrors() override;  // clear errors beore re-entering db API
+
   // } ===== end nsIMdbEnv methods =====
+
  public:  // morkEnv construction & destruction
   morkEnv(const morkUsage& inUsage, nsIMdbHeap* ioHeap, morkFactory* ioFactory,
           nsIMdbHeap* ioSlotHeap);
@@ -150,17 +126,8 @@ class morkEnv : public morkObject, public nsIMdbEnv {
 
   PathChar* CopyString(nsIMdbHeap* ioHeap, const PathChar* inString);
   void FreeString(nsIMdbHeap* ioHeap, PathChar* ioString);
-  void StringToYarn(const PathChar* inString, mdbYarn* outYarn);
 
  public:  // other env methods
-  morkHandleFace* NewHandle(mork_size inSize) {
-    return mEnv_HandlePool->NewHandle(this, inSize, (morkZone*)0);
-  }
-
-  void ZapHandle(morkHandleFace* ioHandle) {
-    mEnv_HandlePool->ZapHandle(this, ioHandle);
-  }
-
   void EnableAutoClear() { mEnv_AutoClear = morkAble_kEnabled; }
   void DisableAutoClear() { mEnv_AutoClear = morkAble_kDisabled; }
 
@@ -169,18 +136,12 @@ class morkEnv : public morkObject, public nsIMdbEnv {
   void NewError(const char* inString);
   void NewWarning(const char* inString);
 
-  void ClearMorkErrorsAndWarnings();      // clear both errors & warnings
-  void AutoClearMorkErrorsAndWarnings();  // clear if auto is enabled
+  void ClearMorkErrorsAndWarnings();  // clear both errors & warnings
 
   void StubMethodOnlyError();
   void OutOfMemoryError();
   void NilPointerError();
   void NilPointerWarning();
-  void CantMakeWhenBadError();
-  void NewNonEnvError();
-  void NilEnvSlotError();
-
-  void NonEnvTypeError(morkEnv* ev);
 
   // canonical env convenience methods to check for presence of errors:
   mork_bool Good() const { return (mEnv_ErrorCount == 0); }
@@ -190,15 +151,6 @@ class morkEnv : public morkObject, public nsIMdbEnv {
   static morkEnv* FromMdbEnv(nsIMdbEnv* ioEnv);  // dynamic type checking
 
   nsresult AsErr() const { return mEnv_ErrorCode; }
-
- public:  // typesafe refcounting inlines calling inherited morkNode methods
-  static void SlotWeakEnv(morkEnv* me, morkEnv* ev, morkEnv** ioSlot) {
-    morkNode::SlotWeakNode((morkNode*)me, ev, (morkNode**)ioSlot);
-  }
-
-  static void SlotStrongEnv(morkEnv* me, morkEnv* ev, morkEnv** ioSlot) {
-    morkNode::SlotStrongNode((morkNode*)me, ev, (morkNode**)ioSlot);
-  }
 };
 
 #undef MOZ_ASSERT_TYPE_OK_FOR_REFCOUNTING

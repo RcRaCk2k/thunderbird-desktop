@@ -136,6 +136,7 @@ fn definitions(
             }
             | St::WorkGroupUniformLoad { result, .. }
             | St::SubgroupBallot { result, .. }
+            | St::SubgroupBallotFindBit { result, .. }
             | St::SubgroupGather { result, .. }
             | St::SubgroupCollectiveOperation { result, .. } => {
                 defined.insert(result);
@@ -259,6 +260,7 @@ pub(super) const fn is_statement_result(expression: &crate::Expression) -> bool 
         | Ex::Bitcast { .. }
         | Ex::ArrayLength(_)
         | Ex::RayQueryVertexPositions { .. }
+        | Ex::RayQueryGetCurrentTMax { .. }
         | Ex::RayQueryGetIntersection { .. }
         | Ex::HitObjectQuery { .. }
         | Ex::CooperativeLoad { .. }

@@ -43,7 +43,6 @@ class morkRow {  // row of cells
   mork_u2 mRow_Seed;    // count changes in mRow_Cells structure
 
   mork_u1 mRow_GcUses;  // persistent references from tables
-  mork_u1 mRow_Pad;     // for u1 alignment
   mork_u1 mRow_Flags;   // one-byte flags slot
   mork_u1 mRow_Tag;     // one-byte tag (need u4 alignment pad)
 
@@ -61,29 +60,21 @@ class morkRow {  // row of cells
 
  public:  // noting row changes
   void NoteRowSetAll(morkEnv* ev);
-  void NoteRowSetCol(morkEnv* ev, mork_column inCol);
   void NoteRowAddCol(morkEnv* ev, mork_column inCol);
   void NoteRowCutCol(morkEnv* ev, mork_column inCol);
 
  public:  // flags bit twiddling
-  void SetRowNoted() { mRow_Flags |= morkRow_kNotedBit; }
   void SetRowRewrite() { mRow_Flags |= morkRow_kRewriteBit; }
   void SetRowDirty() { mRow_Flags |= morkRow_kDirtyBit; }
 
-  void ClearRowNoted() { mRow_Flags &= (mork_u1)~morkRow_kNotedBit; }
-  void ClearRowRewrite() { mRow_Flags &= (mork_u1)~morkRow_kRewriteBit; }
   void SetRowClean() {
     mRow_Flags = 0;
     mRow_Delta = 0;
   }
 
-  mork_bool IsRowNoted() const { return (mRow_Flags & morkRow_kNotedBit) != 0; }
-
   mork_bool IsRowRewrite() const {
     return (mRow_Flags & morkRow_kRewriteBit) != 0;
   }
-
-  mork_bool IsRowClean() const { return (mRow_Flags & morkRow_kDirtyBit) == 0; }
 
   mork_bool IsRowDirty() const { return (mRow_Flags & morkRow_kDirtyBit) != 0; }
 
@@ -166,7 +157,6 @@ class morkRow {  // row of cells
 
   morkRowCellCursor* NewRowCellCursor(morkEnv* ev, mdb_pos inPos);
 
-  void EmptyAllCells(morkEnv* ev);
   void AddRow(morkEnv* ev, const morkRow* inSourceRow);
   void SetRow(morkEnv* ev, const morkRow* inSourceRow);
   void CutAllColumns(morkEnv* ev);
@@ -195,7 +185,6 @@ class morkRow {  // row of cells
  public:  // errors
   static void ZeroColumnError(morkEnv* ev);
   static void LengthBeyondMaxError(morkEnv* ev);
-  static void NilCellsError(morkEnv* ev);
   static void NonRowTypeError(morkEnv* ev);
   static void NonRowTypeWarning(morkEnv* ev);
   static void GcUsesUnderflowWarning(morkEnv* ev);

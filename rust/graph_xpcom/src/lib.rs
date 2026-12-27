@@ -12,8 +12,8 @@ use protocol_shared::{
         SafeExchangeAccountInfo, SafeExchangeFolderInfo, SafeExchangeFolderListener,
         SafeExchangeMessageCreateListener, SafeExchangeMessageFetchListener,
         SafeExchangeMessageSyncListener, SafeExchangeSimpleOperationListener, SafeUrlListener,
-        calendar_listener::SafeCalendarListener, event_listener::SafeGraphCalendarEventListener,
-        uri::SafeUri,
+        calendar_listener::SafeCalendarListener, event_description::EventDescription,
+        event_listener::SafeGraphCalendarEventListener, uri::SafeUri,
     },
     xpcom_io,
 };
@@ -26,8 +26,8 @@ use xpcom::{
         IExchangeAccountInfo, IExchangeClient, IExchangeFolderInfo, IExchangeFolderListener,
         IExchangeMessageCreateListener, IExchangeMessageFetchListener,
         IExchangeMessageSyncListener, IExchangeSimpleOperationListener,
-        IGraphCalendarDiscoveryListener, IGraphCalendarEventListener, nsIInputStream,
-        nsIMsgIncomingServer, nsIURI, nsIUrlListener,
+        IGraphCalendarDiscoveryListener, IGraphCalendarEventListener, IGraphEventDescription,
+        nsIInputStream, nsIMsgIncomingServer, nsIURI, nsIUrlListener,
     },
     xpcom_method,
 };
@@ -636,6 +636,11 @@ impl XpcomGraphBridge {
         start_timezone: *const nsACString,
         end_date_time: *const nsACString,
         end_timezone: *const nsACString,
+        is_all_day: bool,
+        description: *const IGraphEventDescription,
+        attendee_email_addresses: *const ThinVec<nsCString>,
+        attendee_common_names: *const ThinVec<nsCString>,
+        attendee_types: *const ThinVec<nsCString>,
         listener: *const IExchangeSimpleOperationListener
     ));
     fn create_calendar_event(
@@ -646,10 +651,16 @@ impl XpcomGraphBridge {
         start_timezone: &nsACString,
         end_date_time: &nsACString,
         end_timezone: &nsACString,
+        is_all_day: bool,
+        description: &IGraphEventDescription,
+        attendee_email_addresses: &ThinVec<nsCString>,
+        attendee_common_names: &ThinVec<nsCString>,
+        attendee_types: &ThinVec<nsCString>,
         listener: &IExchangeSimpleOperationListener,
     ) -> Result<(), nsresult> {
         let client = self.client.clone();
 
+        let description = EventDescription::from_xpcom(description)?;
         let listener = SafeExchangeSimpleOperationListener::new(listener);
 
         moz_task::spawn_local(
@@ -661,6 +672,20 @@ impl XpcomGraphBridge {
                 start_timezone.to_string(),
                 end_date_time.to_string(),
                 end_timezone.to_string(),
+                is_all_day,
+                description,
+                attendee_email_addresses
+                    .iter()
+                    .map(|s| s.to_utf8().into_owned())
+                    .collect::<Vec<_>>(),
+                attendee_common_names
+                    .iter()
+                    .map(|s| s.to_utf8().into_owned())
+                    .collect::<Vec<_>>(),
+                attendee_types
+                    .iter()
+                    .map(|s| s.to_utf8().into_owned())
+                    .collect::<Vec<_>>(),
                 listener,
             ),
         )

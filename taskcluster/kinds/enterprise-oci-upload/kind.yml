@@ -3,14 +3,17 @@
 # file, You can obtain one at http://mozilla.org/MPL/2.0/.
 ---
 loader: comm_taskgraph.loader.merge:loader
-only-for-project: enterprise-thunderbird
+only-for-project:
+    - enterprise-thunderbird
+    - enterprise-thunderbird-try
 reference-base-path: taskcluster/kinds
 
 kind-dependencies:
     - enterprise-repack-repackage-signing
     - repackage-signing-msi
     - repackage-deb
-    - enterprise-repack-mac-notarization
+    - enterprise-repack-repackage-pkg-notarization
+    - enterprise-repack-repackage-pkg-signing
     - toolchain
 
 reference-tasks:

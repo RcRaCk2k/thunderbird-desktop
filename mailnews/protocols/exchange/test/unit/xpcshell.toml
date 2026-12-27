@@ -19,6 +19,8 @@ prefs = ["mail.graph.enabled=true"]
 
 ["test_ewsFolder.js"]
 
+["test_exchangeKeywordsHeader.js"]
+
 ["test_exchangeRelativeUrls.js"]
 
 ["test_exchange_service.js"]
@@ -35,6 +37,8 @@ tags = ["foldernames"]
 ["test_folder_sync.js"]
 
 ["test_getMessage.js"]
+
+["test_graphThrottling.js"]
 
 ["test_httpAuthCache.js"]
 
@@ -57,6 +61,8 @@ tags = ["foldernames"]
 ["test_send.js"]
 
 ["test_server_version.js"]
+
+["test_sharedMailbox.js"]
 
 ["test_syncFolderHierarchy.js"]
 

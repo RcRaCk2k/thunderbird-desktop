@@ -11,6 +11,8 @@ import {
 
 import {
   EmailAddress,
+  GraphCalendarAttendee,
+  GraphCalendarBody,
   GraphCalendarEvent,
   GraphMessage,
   HttpResponseData,
@@ -42,6 +44,21 @@ export class GraphServer extends MockServer {
   invalidateNextDeltaTokens = 0;
 
   /**
+   * Number of upcoming requests to reject with 429 Too Many Requests.
+   *
+   * @type {number}
+   */
+  throttledResponses = 0;
+
+  /**
+   * The value, in seconds, of the `Retry-After` header to include in throttled
+   * responses. If null, the header is omitted.
+   *
+   * @type {?number}
+   */
+  retryAfter = null;
+
+  /**
    * The mock HTTP server to use to handle Graph requests.
    *
    * @type {HttpServer}
@@ -58,6 +75,14 @@ export class GraphServer extends MockServer {
    * @private
    */
   #username;
+
+  /**
+   * The user ID (mailbox) addressed by the most recent request using a
+   * `/users/{user-id}/...` path, or `null` if there hasn't been one.
+   *
+   * @type {?string}
+   */
+  lastRequestedUserId = null;
 
   /**
    * The password that must be supplied on requests to this server if HTTP
@@ -274,6 +299,21 @@ export class GraphServer extends MockServer {
   }
 
   /**
+   * Attempts to fetch a calendar event with the given ID.
+   *
+   * @param {string} eventId
+   * @returns {GraphCalendarEvent}
+   */
+  getCalendarEvent(eventId) {
+    const item = this.#calendarEventsById.get(eventId);
+    if (!item) {
+      throw new Error(`Cannot find calendar event with ID ${eventId}`);
+    }
+
+    return item;
+  }
+
+  /**
    * Dispatch a request to the appropriate resource handler based on the
    * request API path and method.
    *
@@ -305,6 +345,16 @@ export class GraphServer extends MockServer {
           return;
         }
       }
+    }
+
+    if (this.throttledResponses > 0) {
+      this.throttledResponses -= 1;
+      response.setStatusLine("1.1", 429, "Too Many Requests");
+      response.setHeader("Cache-Control", "no-store");
+      if (this.retryAfter !== null) {
+        response.setHeader("Retry-After", String(this.retryAfter));
+      }
+      return;
     }
 
     if (!request.path.startsWith("/v1.0")) {
@@ -466,6 +516,7 @@ export class GraphServer extends MockServer {
     const idMatch = userIdPathRegex.exec(resourcePath);
     if (idMatch) {
       userId = idMatch[1];
+      this.lastRequestedUserId = userId;
       operationPath = operationPath.replace(idMatch[0], "");
     }
 
@@ -542,10 +593,7 @@ export class GraphServer extends MockServer {
       case "POST":
         if ((pathMatch = /\/calendars\/([0-9a-zA-Z=]+)/.exec(operationPath))) {
           const calendarId = pathMatch[1];
-          responseJsonObject = this.#createCalendarEvent(
-            calendarId,
-            requestBody
-          );
+          return this.#createCalendarEvent(calendarId, requestBody);
         } else if (operationPath === "/messages") {
           responseJsonObject = this.#createMessage(requestBody);
         } else if (
@@ -813,11 +861,12 @@ export class GraphServer extends MockServer {
 
     this.#createdMessagesById.set(newItemId, message);
 
-    // Note: returning only the ID should be fine for now because that's the
-    // only bit of the message we actually use, but in the future we'll probably
-    // want to expand this response with more fields.
+    // Note: returning only the ID and parent ID should be fine for now because
+    // they're the only bits of the message we actually use, but in the future
+    // we'll probably want to expand this response with more fields.
     return {
       id: newItemId,
+      parentFolderId: draftFolder.id,
     };
   }
 
@@ -1088,6 +1137,13 @@ export class GraphServer extends MockServer {
       // updates, they all appear the same in delta responses.
       if (kind == "create" || kind == "update" || kind == "readflag") {
         const itemData = itemToJSON(parentId, id);
+        if (
+          odataType == "message" &&
+          params.has("$select") &&
+          !params.get("$select").split(",").includes("hasAttachments")
+        ) {
+          delete itemData.hasAttachments;
+        }
         this.#appendExpandedSingleValueExtendedProperties(
           itemData,
           id,
@@ -1273,19 +1329,45 @@ export class GraphServer extends MockServer {
   #createCalendarEvent(calendarId, requestBody) {
     const parsedReq = JSON.parse(requestBody);
 
+    // The graph documentation states that for all-day/multi-day events, the
+    // start and end time must be set to midnight in the same time zone.
+    if (
+      parsedReq.isAllDay &&
+      (!isMidnightDate(parsedReq.start.dateTime) ||
+        !isMidnightDate(parsedReq.end.dateTime) ||
+        parsedReq.start.timeZone != parsedReq.end.timeZone)
+    ) {
+      return new HttpResponseData(400, "Bad Request", "");
+    }
+
     const newEvent = new GraphCalendarEvent(
-      `create-event-${this.#calendarEvents.length}`,
+      `create-event-${this.#calendarEventsById.size}`,
       parsedReq.subject,
       {
         dateTime: parsedReq.start.dateTime,
-        timeZone: parsedReq.start.timezone,
+        timeZone: parsedReq.start.timeZone,
       },
-      { dateTime: parsedReq.end.dateTime, timeZone: parsedReq.end.timezone }
+      { dateTime: parsedReq.end.dateTime, timeZone: parsedReq.end.timezone },
+      parsedReq.attendees.map(
+        a =>
+          new GraphCalendarAttendee(
+            new EmailAddress(a.emailAddress.name, a.emailAddress.address),
+            "none",
+            a.type
+          )
+      ),
+      new GraphCalendarBody(parsedReq.body.content, parsedReq.body.contentType)
     );
+
+    newEvent.isAllDay = parsedReq.isAllDay;
 
     this.addCalendarEvent(calendarId, newEvent);
 
-    return newEvent.toJSON();
+    return new HttpResponseData(
+      201,
+      "Created",
+      JSON.stringify(newEvent.toJSON())
+    );
   }
 
   get #apparentEndpoint() {
@@ -1341,6 +1423,7 @@ export class GraphServer extends MockServer {
         .toMessageString()
         .slice(0, 10),
       isRead: item.syntheticMessage.metaState.read,
+      hasAttachments: item.syntheticMessage.metaState.hasAttachments,
       flag: {
         flagStatus:
           item.syntheticMessage.metaState.graphFlagStatus ??
@@ -1384,4 +1467,23 @@ function syntheticRecipientsToGraph(recipients) {
     const recipient = new EmailAddress(recipientArray[0], recipientArray[1]);
     return { emailAddress: recipient.toJSON() };
   });
+}
+
+/**
+ * Return true if, and only if a string represents a date.
+ *
+ * @param {string} s
+ * @returns {boolean}
+ */
+function isMidnightDate(s) {
+  const date = new Date(s);
+  if (
+    isNaN(date.valueOf()) ||
+    date.getUTCHours() != 0 ||
+    date.getUTCMinutes() != 0 ||
+    date.getUTCSeconds() != 0
+  ) {
+    return false;
+  }
+  return true;
 }

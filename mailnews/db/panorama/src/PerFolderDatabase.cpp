@@ -709,9 +709,7 @@ NS_IMETHODIMP PerFolderDatabase::GetFilterEnumerator(
     nsIMsgEnumerator** aRetVal) {
   return NS_ERROR_NOT_IMPLEMENTED;
 }
-NS_IMETHODIMP PerFolderDatabase::SyncCounts() {
-  return NS_ERROR_NOT_IMPLEMENTED;
-}
+NS_IMETHODIMP PerFolderDatabase::SyncCounts() { return NS_OK; }
 NS_IMETHODIMP PerFolderDatabase::GetThreadContainingMsgHdr(
     nsIMsgDBHdr* msgHdr, nsIMsgThread** thread) {
   NS_ENSURE_ARG(msgHdr);
@@ -912,6 +910,7 @@ NS_IMETHODIMP PerFolderDatabase::ClearNewList(bool aNotify) {
   return NS_OK;
 }
 NS_IMETHODIMP PerFolderDatabase::AddToNewList(nsMsgKey aKey) {
+  // TODO: Keep mNewList sorted, as nsMsgDatabase does for Mork.
   if (!mNewList.Contains(aKey)) {
     mNewList.AppendElement(aKey);
   }
@@ -1386,12 +1385,25 @@ NS_IMETHODIMP FolderInfo::SetImapUidValidity(ImapUid imapUidValidity) {
   return SetUint32Property("imapUidValidity",
                            static_cast<uint32_t>(imapUidValidity));
 }
-NS_IMETHODIMP FolderInfo::GetVersion(uint32_t* aVersion) {
+
+NS_IMETHODIMP FolderInfo::GetVersion(uint32_t* version) {
+  // The per-folder DB version number should never be used under Panorama.
   return NS_ERROR_NOT_IMPLEMENTED;
 }
-NS_IMETHODIMP FolderInfo::SetVersion(uint32_t aVersion) {
+
+NS_IMETHODIMP FolderInfo::SetVersion(uint32_t version) {
+  // The per-folder DB version number should never be used under Panorama.
   return NS_ERROR_NOT_IMPLEMENTED;
 }
+
+NS_IMETHODIMP FolderInfo::GetValid(bool* valid) {
+  return NS_ERROR_NOT_IMPLEMENTED;
+}
+
+NS_IMETHODIMP FolderInfo::SetValid(bool valid) {
+  return NS_ERROR_NOT_IMPLEMENTED;
+}
+
 NS_IMETHODIMP FolderInfo::GetImapTotalPendingMessages(
     int32_t* aImapTotalPendingMessages) {
   return NS_ERROR_NOT_IMPLEMENTED;

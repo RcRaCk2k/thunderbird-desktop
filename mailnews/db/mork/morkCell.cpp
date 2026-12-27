@@ -32,26 +32,6 @@
 
 // 456789_123456789_123456789_123456789_123456789_123456789_123456789_123456789
 
-void morkCell::SetYarn(morkEnv* ev, const mdbYarn* inYarn, morkStore* ioStore) {
-  morkAtom* atom = ioStore->YarnToAtom(ev, inYarn, true /* create */);
-  if (atom) this->SetAtom(ev, atom, ioStore->StorePool());  // refcounts atom
-}
-
-void morkCell::GetYarn(morkEnv* ev, mdbYarn* outYarn) const {
-  MORK_USED_1(ev);
-  morkAtom::GetYarn(mCell_Atom, outYarn);
-}
-
-void morkCell::AliasYarn(morkEnv* ev, mdbYarn* outYarn) const {
-  MORK_USED_1(ev);
-  morkAtom::AliasYarn(mCell_Atom, outYarn);
-}
-
-void morkCell::SetCellClean() {
-  mork_column col = this->GetColumn();
-  this->SetColumnAndChange(col, morkChange_kNil);
-}
-
 void morkCell::SetCellDirty() {
   mork_column col = this->GetColumn();
   this->SetColumnAndChange(col, morkChange_kAdd);
