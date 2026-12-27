@@ -14,6 +14,8 @@ support-files = [
 ]
 subsuite = "thunderbird"
 
+["browser_calendarAttendeeRow.js"]
+
 ["browser_calendarDialog.js"]
 
 ["browser_calendarDialogAcceptance.js"]
@@ -66,6 +68,8 @@ subsuite = "thunderbird"
 
 ["browser_calendarDialogToggleableRow.js"]
 
+["browser_calendarEventAttendees.js"]
+
 ["browser_calendarEventAvailabilitySelector.js"]
 
 ["browser_calendarEventCalendarSelector.js"]
@@ -80,6 +84,10 @@ subsuite = "thunderbird"
 
 ["browser_calendarEventCreateEditDialog.js"]
 
+["browser_calendarEventCreateEditDialogAttachments.js"]
+
+["browser_calendarEventCreateEditDialogPrivacy.js"]
+
 ["browser_calendarEventCreateEditDialogRouting.js"]
 
 ["browser_calendarEventCreateSave.js"]
@@ -92,7 +100,9 @@ subsuite = "thunderbird"
 
 ["browser_calendarEventEditSave.js"]
 
-["browser_calendarEventGuests.js"]
+["browser_calendarEventLocationRow.js"]
+
+["browser_calendarEventLocationSave.js"]
 
 ["browser_calendarEventSessionRow.js"]
 

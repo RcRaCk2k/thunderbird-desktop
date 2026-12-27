@@ -25,7 +25,7 @@ ChromeUtils.defineESModuleGetters(lazy, {
 });
 ChromeUtils.defineLazyGetter(lazy, "log", () => {
   return console.createInstance({
-    prefix: "calendar",
+    logModule: "calendar",
     maxLogLevel: "Warn",
     maxLogLevelPref: "calendar.loglevel",
   });
@@ -265,16 +265,25 @@ export var itip = {
   /**
    * Scope: iTIP message receiver
    *
-   * Marks the items of an iTIP item as received in an encrypted message.
+   * Marks the items of an iTIP item, and their overridden occurrences, as
+   * received in an encrypted message.
    *
    * @param {calIItipItem} itipItem
    */
   markReceivedEncrypted(itipItem) {
-    for (const item of itipItem.getItemList()) {
+    const mark = item => {
       const { stampTime, lastModifiedTime } = item;
       item.setProperty("X-MOZ-RECEIVED-ENCRYPTED", "TRUE");
       item.setProperty("DTSTAMP", stampTime);
       item.setProperty("LAST-MODIFIED", lastModifiedTime);
+    };
+    for (const item of itipItem.getItemList()) {
+      mark(item);
+      for (const rid of item.recurrenceInfo?.getExceptionIds() ?? []) {
+        const exception = item.recurrenceInfo.getExceptionFor(rid).clone();
+        mark(exception);
+        item.recurrenceInfo.modifyException(exception, true);
+      }
     }
   },
 
@@ -652,7 +661,7 @@ export var itip = {
       identities = MailServices.accounts.getIdentitiesForServer(aMsgHdr.folder.server);
     }
 
-    const emailMap = {};
+    const ownEmails = new Set();
     if (!identities || identities.length == 0) {
       let identity;
       // If we were not able to retrieve identities above, then we have no
@@ -673,18 +682,18 @@ export var itip = {
           return null;
         }
       }
-      emailMap[identity.email.toLowerCase()] = true;
+      ownEmails.add(identity.email.toLowerCase());
     } else {
       // Build a map of usable email addresses
       for (const identity of identities) {
-        emailMap[identity.email.toLowerCase()] = true;
+        ownEmails.add(identity.email.toLowerCase());
       }
     }
 
     // First check the recipient list
     const toList = MailServices.headerParser.makeFromDisplayAddress(aMsgHdr.recipients || "");
     for (const recipient of toList) {
-      if (recipient.email.toLowerCase() in emailMap) {
+      if (ownEmails.has(recipient.email.toLowerCase())) {
         // Return the first found recipient
         return recipient;
       }
@@ -693,7 +702,7 @@ export var itip = {
     // Maybe we are in the CC list?
     const ccList = MailServices.headerParser.makeFromDisplayAddress(aMsgHdr.ccList || "");
     for (const recipient of ccList) {
-      if (recipient.email.toLowerCase() in emailMap) {
+      if (ownEmails.has(recipient.email.toLowerCase())) {
         // Return the first found recipient
         return recipient;
       }
@@ -746,7 +755,7 @@ export var itip = {
       const method = aActionFunc.method;
       if (lazy.cal.itip.promptCalendar(aActionFunc.method, aItipItem, aWindow)) {
         if (
-          method == "REQUEST" &&
+          (method == "REQUEST" || aActionFunc.needsInvitedAttendee) &&
           !lazy.cal.itip.promptInvitedAttendee(aWindow, aItipItem, Ci.calIItipItem[aResponse])
         ) {
           return false;
@@ -1099,11 +1108,14 @@ export var itip = {
               cancelled = true;
             },
             onOk(identity) {
-              att = new lazy.CalAttendee();
-              att.id = `mailto:${identity.email}`;
-              att.commonName = identity.fullName;
-              att.isOrganizer = false;
-              item.addAttendee(att);
+              att = item.getAttendeeById(`mailto:${identity.email}`);
+              if (!att) {
+                att = new lazy.CalAttendee();
+                att.id = `mailto:${identity.email}`;
+                att.commonName = identity.fullName;
+                att.isOrganizer = false;
+                item.addAttendee(att);
+              }
             },
           }
         );
@@ -1622,6 +1634,19 @@ function updateItem(item, itipItemItem) {
     newItem.alarmLastAck = oldItem.alarmLastAck;
     const cats = oldItem.getCategories();
     newItem.setCategories(cats);
+
+    const invitedAttendeeId = oldItem.getProperty("X-MOZ-INVITED-ATTENDEE");
+    if (invitedAttendeeId) {
+      // An identity picked in the identity prompt that is not on the guest
+      // list was only added locally, so the update does not carry it.
+      const oldAttendee = oldItem.getAttendeeById(invitedAttendeeId);
+      if (oldAttendee && !newItem.getAttendeeById(invitedAttendeeId)) {
+        newItem.addAttendee(oldAttendee.clone());
+      }
+      if (newItem.getAttendeeById(invitedAttendeeId)) {
+        newItem.setProperty("X-MOZ-INVITED-ATTENDEE", invitedAttendeeId);
+      }
+    }
   }
 
   const newItem = item.clone();
@@ -1806,7 +1831,7 @@ function refreshCalendarAndWait(calendar) {
 
 var ItipItemFinderFactory = {
   /**  Map to save finder instances for given ids */
-  _findMap: {},
+  _findMap: new Map(),
 
   /**
    * Create an item finder and track its progress. Be sure to clean up the
@@ -1819,7 +1844,7 @@ var ItipItemFinderFactory = {
   async findItem(aId, aItipItem, aOptionsFunc) {
     this.cleanup(aId);
     const finder = new ItipItemFinder(aId, aItipItem, aOptionsFunc);
-    this._findMap[aId] = finder;
+    this._findMap.set(aId, finder);
     return finder.findItem();
   },
 
@@ -1830,10 +1855,10 @@ var ItipItemFinderFactory = {
    * @param {string} aId - The item id to clean up for
    */
   cleanup(aId) {
-    if (aId in this._findMap) {
-      const finder = this._findMap[aId];
+    const finder = this._findMap.get(aId);
+    if (finder) {
       finder.destroy();
-      delete this._findMap[aId];
+      this._findMap.delete(aId);
     }
   },
 };
@@ -2041,6 +2066,7 @@ ItipItemFinder.prototype = {
     let rc = Cr.NS_OK;
     const method = this.mItipItem.receivedMethod.toUpperCase();
     let actionMethod = method;
+    let needsInvitedAttendee = false;
     const operations = [];
 
     if (this.mFoundItems.length > 0) {
@@ -2155,6 +2181,7 @@ ItipItemFinder.prototype = {
                 case "REQUEST": {
                   const newItem = updateItem(item, itipItemItem);
                   let att = itip.getInvitedAttendee(newItem);
+                  const isFallbackAttendee = !att;
                   if (!att) {
                     // fall back to using configured organizer
                     att = itip.createOrganizer(newItem.calendar);
@@ -2312,7 +2339,16 @@ ItipItemFinder.prototype = {
 
                       const isMinorUpdate = itip.getSequence(newItem) == itip.getSequence(item);
                       actionMethod = isMinorUpdate ? method + ":UPDATE-MINOR" : method + ":UPDATE";
+                      needsInvitedAttendee ||= isFallbackAttendee;
                       operations.push((opListener, partStat, extResponse) => {
+                        // Use the identity picked in the identity prompt, if any.
+                        const picked =
+                          isFallbackAttendee &&
+                          itip.getInvitedAttendee(itipItemItem, item.calendar);
+                        if (picked) {
+                          att = picked;
+                          newItem.setProperty("X-MOZ-INVITED-ATTENDEE", picked.id);
+                        }
                         if (!partStat) {
                           // keep PARTSTAT
                           const att_ = itip.getInvitedAttendee(item);
@@ -2434,7 +2470,7 @@ ItipItemFinder.prototype = {
           }
           break;
         case "CANCEL": {
-          const modifiedItems = {};
+          const modifiedItems = new Map();
           for (const itipItemItem of this.mItipItem.getItemList()) {
             for (const item of this.mFoundItems) {
               const rid = itipItemItem.recurrenceId; //  XXX todo support multiple
@@ -2442,10 +2478,10 @@ ItipItemFinder.prototype = {
                 // actually a CANCEL of occurrence(s)
                 if (item.recurrenceInfo) {
                   // collect all occurrence deletions into a single parent modification:
-                  let newItem = modifiedItems[item.id];
+                  let newItem = modifiedItems.get(item.id);
                   if (!newItem) {
                     newItem = item.clone();
-                    modifiedItems[item.id] = newItem;
+                    modifiedItems.set(item.id, newItem);
 
                     // Make sure the provider-specified properties are copied over
                     copyProviderProperties(this.mItipItem, itipItemItem, newItem);
@@ -2629,6 +2665,7 @@ ItipItemFinder.prototype = {
         }
       };
       actionFunc.method = actionMethod;
+      actionFunc.needsInvitedAttendee = needsInvitedAttendee;
     }
 
     this.mOptionsFunc(this.mItipItem, rc, actionFunc, this.mFoundItems);

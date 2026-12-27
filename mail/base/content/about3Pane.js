@@ -242,7 +242,7 @@ var folderPaneContextMenu = {
   /**
    * Commands handled by commandController.
    *
-   * @type {object} - An object {Object.<string, string>}
+   * @type {Record<string, string>}
    */
   _commands: {
     "folderPaneContext-subscribe": "cmd_subscribe",
@@ -259,7 +259,7 @@ var folderPaneContextMenu = {
    * Current state of commandController commands. Set to null to invalidate
    * the states.
    *
-   * @type {object} - An object {Object.<string, boolean>|null}
+   * @type {Record<string, boolean>|null}
    */
   _commandStates: null,
 
@@ -1113,11 +1113,13 @@ var folderPane = {
           const row = folderPane._createFolderRow(this.name, folder);
           this.containerList.appendChild(row);
           folderType.folderURI = folder.URI;
+          folderType.row = row;
           folderType.list = row.childList;
 
           // Display the searched folders for this type.
           const wrappedFolder = VirtualFolderHelper.wrapVirtualFolder(folder);
-          for (const searchFolder of wrappedFolder.searchFolders) {
+          const searchFolders = wrappedFolder.searchFolders;
+          for (const searchFolder of searchFolders) {
             if (searchFolder != folder) {
               this._addSearchedFolder(
                 folderType,
@@ -1126,8 +1128,46 @@ var folderPane = {
               );
             }
           }
+          this._updateSmartFolderRowVisibility(folderType, searchFolders);
         }
         MailServices.accounts.saveVirtualFolders();
+      },
+
+      /**
+       * Detaches the row of a smart folder from the tree when the smart folder
+       * searches no other folders, e.g. the Templates smart folder when no
+       * account has a Templates folder. `folderType.row` keeps the detached
+       * row. When the smart folder searches another folder again, inserts the
+       * row in `_folderTypes` order.
+       *
+       * @param {object} folderType - One of the types in `_folderTypes`.
+       * @param {nsIMsgFolder[]} searchFolders - The folders searched by the
+       *   smart folder of this type.
+       */
+      _updateSmartFolderRowVisibility(folderType, searchFolders) {
+        const row = folderType.row;
+        const isShown = row.parentNode == this.containerList;
+        const shouldShow = searchFolders.some(
+          searchFolder => searchFolder.URI != folderType.folderURI
+        );
+        if (isShown == shouldShow) {
+          return;
+        }
+        if (!shouldShow) {
+          row.remove();
+          return;
+        }
+
+        // Keep the smart folders in the order of their types.
+        const index = this._folderTypes.indexOf(folderType);
+        const previousRow = this._folderTypes
+          .slice(0, index)
+          .findLast(ft => ft.row?.parentNode == this.containerList)?.row;
+        if (previousRow) {
+          previousRow.after(row);
+        } else {
+          this.containerList.prepend(row);
+        }
       },
 
       regenerateMode() {
@@ -1215,12 +1255,15 @@ var folderPane = {
 
         const wrappedFolder =
           VirtualFolderHelper.wrapVirtualFolder(smartFolder);
-        const smartFolderRow = folderPane.getRowForFolder(
-          smartFolder,
-          this.name
-        );
-        const searchFolderURIs = wrappedFolder.searchFolders.map(sf => sf.URI);
+        // The row isn't found by `getRowForFolder` while it is hidden.
+        const smartFolderRow = folderType.row;
+        const searchFolders = wrappedFolder.searchFolders;
+        const searchFolderURIs = searchFolders.map(sf => sf.URI);
         const serversToCheck = new Set();
+
+        // Update the row's visibility first, as it must be in the tree before
+        // searched folders can be added beneath it.
+        this._updateSmartFolderRowVisibility(folderType, searchFolders);
 
         // Remove any rows which may belong to folders that aren't searched.
         for (const row of [...smartFolderRow.querySelectorAll("li")]) {
@@ -1238,7 +1281,7 @@ var folderPane = {
           smartFolderRow.querySelectorAll("li"),
           row => row.uri
         );
-        for (const searchFolder of wrappedFolder.searchFolders) {
+        for (const searchFolder of searchFolders) {
           if (
             searchFolder == smartFolder ||
             existingRowURIs.includes(searchFolder.URI)
@@ -4850,9 +4893,12 @@ var threadPane = {
     }
 
     const folder = gFolder || gDBView.hdrForFirstSelectedMessage.folder;
-    if (folder?.isSpecialFolder(Ci.nsMsgFolderFlags.Drafts, true)) {
+    const role = folder?.getNearestFlags(
+      Ci.nsMsgFolderFlags.Drafts | Ci.nsMsgFolderFlags.Templates
+    );
+    if (role & Ci.nsMsgFolderFlags.Drafts) {
       commandController.doCommand("cmd_editDraftMsg", event);
-    } else if (folder?.isSpecialFolder(Ci.nsMsgFolderFlags.Templates, true)) {
+    } else if (role & Ci.nsMsgFolderFlags.Templates) {
       commandController.doCommand("cmd_newMsgFromTemplate", event);
     } else {
       commandController.doCommand("cmd_openMessage", event);
@@ -5503,12 +5549,22 @@ var threadPane = {
   },
 
   /**
+   * Update the columns used to fill the cards for the current view.
+   */
+  updateCardColumns() {
+    this.cardColumns = ThreadPaneColumns.getDefaultColumnsForCardsView(
+      gFolder,
+      gViewWrapper?._syntheticView?.viewType == "conversation"
+    );
+  },
+
+  /**
    * Restore the visibility and order of the columns for the current folder.
    */
   restoreColumnsState() {
     // Always fetch a fresh array of columns for the cards view even if we don't
     // have a folder defined.
-    this.cardColumns = ThreadPaneColumns.getDefaultColumnsForCardsView(gFolder);
+    this.updateCardColumns();
     this.updateClassList();
 
     // Avoid doing anything if no folder has been loaded yet.
@@ -5630,7 +5686,7 @@ var threadPane = {
       gFolder,
       gViewWrapper?.isSynthetic
     );
-    this.cardColumns = ThreadPaneColumns.getDefaultColumnsForCardsView(gFolder);
+    this.updateCardColumns();
     this.updateClassList();
     this.updateColumns();
     threadTree.reset();
@@ -5736,6 +5792,11 @@ var threadPane = {
     document.getElementById(`${column}Button`).focus();
   },
 
+  /**
+   * Update the order of columns based on the users' selection.
+   *
+   * @param {object} data - The detail object of the bubbled event.
+   */
   onColumnsReordered(data) {
     this.columns = data.columns;
 
@@ -6657,13 +6718,11 @@ commandController.registerCallback(
   () => !!gDBView
 );
 commandController.registerCallback(
-  "cmd_downloadFlagged",
-  () => gDBView.doCommand(Ci.nsMsgViewCommandType.downloadFlaggedForOffline),
-  () => gFolder && !gFolder.isServer && MailOfflineMgr.isOnline()
-);
-commandController.registerCallback(
   "cmd_downloadSelected",
-  () => gDBView.doCommand(Ci.nsMsgViewCommandType.downloadSelectedForOffline),
+  () =>
+    MailUtils.batchByFolder(gDBView.getSelectedMsgHdrs(), (folder, messages) =>
+      folder.downloadMessagesForOffline(messages, true)
+    ),
   () =>
     gFolder &&
     !gFolder.isServer &&
@@ -7058,24 +7117,36 @@ commandController.registerCallback(
   "cmd_killThread",
   () => {
     threadPane.hideIgnoredMessageNotification();
-    const folder =
-      gViewWrapper.isVirtual && gViewWrapper.isSingleFolder
-        ? gViewWrapper._underlyingFolders[0]
-        : gFolder;
-    if (
-      !folder.msgDatabase.isIgnored(
-        gDBView.hdrForFirstSelectedMessage?.messageKey
-      )
-    ) {
-      threadPane.showIgnoredMessageNotification(
-        gDBView.getSelectedMsgHdrs(),
-        false
-      );
+
+    const selectedMessages = gDBView.getSelectedMsgHdrs();
+    const ignoring = !selectedMessages[0].folder.msgDatabase.isIgnored(
+      selectedMessages[0].messageKey
+    );
+
+    const threads = new Set();
+    for (const index of gDBView.getIndicesForSelection()) {
+      threads.add(gDBView.getThreadContainingIndex(index));
     }
-    commandController._navigate(Ci.nsMsgNavigationType.toggleThreadKilled);
-    // Invalidation should be unnecessary but the back end doesn't notify us
-    // properly and resists attempts to fix this.
-    threadTree.reset();
+    for (const thread of threads) {
+      const rootMessage = thread.getRootHdr();
+      rootMessage.folder.msgDatabase.markThreadIgnored(
+        thread,
+        thread.getChildKeyAt(0),
+        ignoring,
+        null
+      );
+      if (ignoring) {
+        threadTree.collapseRowAtIndex(
+          gDBView.findIndexOfMsgHdr(rootMessage, false)
+        );
+      }
+    }
+
+    if (ignoring) {
+      threadPane.showIgnoredMessageNotification(selectedMessages, false);
+      commandController.doCommand("cmd_markThreadAsRead");
+      commandController.doCommand("cmd_nextUnreadMsg");
+    }
   },
   () =>
     gDBView?.numSelected >= 1 &&
@@ -7087,16 +7158,50 @@ commandController.registerCallback(
   "cmd_killSubthread",
   () => {
     threadPane.hideIgnoredMessageNotification();
-    if (!gDBView.hdrForFirstSelectedMessage.isKilled) {
+
+    const ignoring = !gDBView.hdrForFirstSelectedMessage.isKilled;
+    const messagesToMarkRead = new Set();
+    for (const index of gDBView.getIndicesForSelection()) {
+      const message = gDBView.getMsgHdrAt(index);
+      if (!!(message.flags & Ci.nsMsgMessageFlags.Ignored) == ignoring) {
+        continue;
+      }
+
+      if (ignoring) {
+        message.orFlags(Ci.nsMsgMessageFlags.Ignored);
+      } else {
+        message.andFlags(~Ci.nsMsgMessageFlags.Ignored);
+      }
+
+      const thread = gDBView.getThreadContainingIndex(index);
+      const childCount = thread.numChildren;
+      let current;
+      for (current = 0; current < childCount; current++) {
+        if (thread.getChildKeyAt(current) == message.messageKey) {
+          break;
+        }
+      }
+
+      // Process all messages, starting with this message.
+      for (; current < childCount; current++) {
+        const nextHdr = thread.getChildHdrAt(current);
+        if (nextHdr.isKilled) {
+          messagesToMarkRead.add(nextHdr);
+        }
+      }
+      threadTree.invalidateRange(index, Infinity);
+    }
+
+    if (ignoring) {
       threadPane.showIgnoredMessageNotification(
         gDBView.getSelectedMsgHdrs(),
         true
       );
+      MailUtils.batchByFolder(messagesToMarkRead, (folder, messages) =>
+        folder.markMessagesRead(messages, true)
+      );
+      commandController.doCommand("cmd_nextUnreadMsg");
     }
-    commandController._navigate(Ci.nsMsgNavigationType.toggleSubthreadKilled);
-    // Invalidation should be unnecessary but the back end doesn't notify us
-    // properly and resists attempts to fix this.
-    threadTree.reset();
   },
   () =>
     gDBView?.numSelected >= 1 &&

@@ -14,26 +14,26 @@
   --lwt-additional-images: none;
   --lwt-background-alignment: right top;
   --lwt-background-tiling: no-repeat;
-  --toolbar-background-color: var(--layout-background-1);
-  --toolbar-text-color: var(--layout-color-1);
+  --toolbar-background-color: var(--color-surface-base);
+  --toolbar-text-color: var(--color-text-base);
   --panelui-subview-transition-duration: 150ms;
   --autocomplete-popup-highlight-background: var(--selected-item-color);
   --autocomplete-popup-highlight-color: var(--selected-item-text-color);
   --autocomplete-box-padding: 3px;
   --autocomplete-item-padding: 3px;
   --autocomplete-item-radius: var(--button-border-radius);
-  --button-background-color: var(--layout-background-3);
+  --button-background-color: var(--color-surface-base);
   --button-background-color-hover: var(--button-hover-background-color);
   --button-background-color-active: var(--button-active-background-color);
   --button-hover-text-color: var(--color-text-base);
-  --button-hover-background-color: light-dark(var(--layout-background-2), var(--layout-background-4));
-  --button-active-background-color: light-dark(var(--layout-background-4), var(--layout-background-2));
-  --button-border-color: light-dark(var(--layout-border-1), var(--layout-border-2));
+  --button-hover-background-color: var(--color-surface-subtle);
+  --button-active-background-color: var(--color-surface-deep);
+  --button-border-color: var(--color-surface-border);
   --button-border-radius: 3px;
   --button-border-size: 1px;
   --button-border: var(--button-border-size) solid var(--button-border-color);
   --button-opacity-disabled: 0.4;
-  --button-text-color: var(--layout-color-1);
+  --button-text-color: var(--color-text-base);
   --button-min-height: 32px;
   --button-margin: 6px;
   --button-padding: 6px;
@@ -82,8 +82,6 @@
   --button-destructive-active-background-color: var(--color-red-70);
   --button-destructive-text-color: var(--color-white);
   --button-destructive-border-color: light-dark(var(--color-red-80), var(--color-red-50));
-  --button-link-text-color: light-dark(var(--color-blue-60), var(--color-blue-40));
-  --button-link-active-text-color: light-dark(var(--color-blue-70), var(--color-blue-50));
   --button-pressed-shadow: inset 0 3px 5px -3px light-dark(color-mix(in srgb, var(--color-gray-90) 30%, transparent), var(--color-black));
   --button-pressed-indicator-shadow: light-dark(0 1px 0 rgba(255, 255, 255, 0.5), 0 1px 0 rgba(0, 0, 0, 0.25));
   --button-pressed-indicator-padding: 6px;
@@ -93,21 +91,21 @@
   --focus-outline: 2px solid var(--focus-outline-color);
   --input-border-color: color-mix(in srgb, currentColor 41%, transparent);
   --input-text-border-radius: var(--button-border-radius);
-  --new-folder-color: light-dark(var(--color-blue-60), var(--color-blue-40));
+  --new-folder-color: var(--selected-item-color);
   --lwt-header-image: none;
   --search-bar-color: inherit;
-  --search-bar-border-color: var(--color-gray-40);
-  --search-bar-background: var(--layout-background-0);
-  --search-bar-focus-background: var(--layout-background-0);
+  --search-bar-border-color: var(--color-surface-border);
+  --search-bar-background: var(--color-surface-base);
+  --search-bar-focus-background: var(--color-surface-base);
   --search-field-placeholder: color-mix(in srgb, currentColor 50%, transparent);
   --search-outline-offset: -1px;
   --selected-item-color: var(--sidebar-highlight-background-color, AccentColor);
   --selected-item-text-color: var(--sidebar-highlight-text-color, AccentColorText);
   --sidebar-header-gap: 9px;
   --sidebar-header-spacing: 9px;
-  --sidebar-background-color: var(--layout-background-1);
-  --sidebar-text-color: var(--layout-color-1);
-  --sidebar-border-color: var(--layout-border-0);
+  --sidebar-background-color: var(--color-surface-lower);
+  --sidebar-text-color: var(--color-text-base);
+  --sidebar-border-color: var(--color-surface-deep);
   --sidebar-background: var(--sidebar-background-color);
   --sidebar-color: var(--sidebar-text-color);
   --sidebar-border: var(--sidebar-border-color);
@@ -117,7 +115,6 @@
   --tabs-tabbar-border-size: 1px;
   --toolbar-button-hover-background-color: color-mix(in srgb, currentColor 10%, transparent);
   --toolbar-button-hover-border-color: color-mix(in srgb, currentColor 30%, transparent);
-  --toolbar-button-hover-checked-color: color-mix(in srgb, currentColor 20%, transparent);
   --toolbar-button-active-background-color: color-mix(in srgb, currentColor 20%, transparent);
   --toolbar-button-active-border-color: color-mix(in srgb, currentColor 40%, transparent);
   --toolbarbutton-icon-fill: currentColor;
@@ -134,14 +131,12 @@
   --toolbarbutton-icon-fill-attention: var(--lwt-toolbarbutton-icon-fill-attention, var(--selected-item-color));
   --toolbarseparator-color: var(--color-surface-border);
   --panel-separator-color: var(--color-surface-border);
-  --toolbar-field-color: var(--layout-color-1);
-  --toolbar-field-background-color: var(--layout-background-1);
+  --toolbar-field-color: var(--color-text-base);
+  --toolbar-field-background-color: var(--color-surface-base);
   --toolbar-field-focus-border-color: var(--selected-item-color);
   --toolbar-field-highlight: var(--selected-item-color);
   --toolbar-field-highlight-color: var(--selected-item-text-color);
   --item-focus-selected-border-color: light-dark(#0060df, #bebebf);
-  --default: light-dark(#4f526d, #dcdcdc);
-  --primary: var(--color-primary-default);
   --select-focus-text-color: var(--selected-item-text-color);
   --select-focus-background-color: var(--selected-item-color);
   /* Wrapper for toolkit variables */
@@ -165,6 +160,19 @@
 
   --panel-background-color-dimmed: color-mix(in srgb, currentColor 17%, transparent);
   --panel-background-color-dimmed-further: color-mix(in srgb, currentColor 30%, transparent);
+
+  --container-border-radius: 8px 8px 0 0;
+
+  /* Link colors */
+  --link-color: var(--color-text-base);
+  --link-color-hover: light-dark(
+    color-mix(in srgb, var(--selected-item-color) 75%, var(--color-black)),
+    color-mix(in srgb, var(--selected-item-color) 75%, var(--color-white))
+  );
+  --link-color-active: light-dark(
+    color-mix(in srgb, var(--selected-item-color) 50%, var(--color-black)),
+    color-mix(in srgb, var(--selected-item-color) 50%, var(--color-white))
+  );
 
   @media not ((forced-colors) or (-moz-native-theme)) {
     &:where([theme-in-app], :not([lwtheme])) {
@@ -237,14 +245,11 @@
     --button-primary-hover-border-color: -moz-DialogText;
     --button-primary-shadow: none;
     --button-primary-hover-shadow: none;
-    --button-link-text-color: LinkText;
-    --button-link-active-text-color: ActiveText;
     --button-pressed-shadow: none;
     --selected-item-color: SelectedItem;
     --selected-item-text-color: SelectedItemText;
     --toolbar-button-hover-background-color: SelectedItem;
     --toolbar-button-hover-border-color: SelectedItem;
-    --toolbar-button-hover-checked-color: SelectedItem;
     --toolbar-button-active-background-color: SelectedItem;
     --toolbar-button-active-border-color: SelectedItemText;
     --toolbar-field-background-color: Field;
@@ -252,18 +257,17 @@
     --toolbar-field-border-color: ThreeDShadow;
 
     --tabline-color: SelectedItem;
+
+    --link-color: LinkText;
+    --link-color-hover: LinkText;
+    --link-color-active: ActiveText;
   }
 
   @media not (prefers-contrast) {
-    --link-color: light-dark(var(--color-blue-60), var(--color-blue-40));
-    --link-color-hover: var(--link-color);
-    --link-color-active: light-dark(var(--color-blue-70), var(--color-blue-50));
-    --link-color-visited: var(--link-color);
-
     &:not([lwtheme]) {
-      --toolbar-field-color: var(--layout-color-1);
-      --toolbar-field-background-color: var(--layout-background-1);
-      --toolbar-field-border-color: var(--layout-border-1);
+      --toolbar-field-color: var(--color-text-base);
+      --toolbar-field-background-color: var(--color-surface-base);
+      --toolbar-field-border-color: var(--color-surface-border);
     }
 
     & :is(menupopup, panel) {
@@ -314,7 +318,7 @@
   --hub-success-hub-illustration-height: 167px;
   --hub-success-link-title-margin-block-start: 12px;
   --hub-success-link-container-margin-block-start: 9px;
-  --hub-address-book-option-select-gap: 18px;
+  --hub-address-book-option-select-gap: 12px;
   --hub-address-book-option-padding: 15px 21px;
   --hub-address-book-remote-form-gap: 3px;
 }
@@ -354,7 +358,7 @@
   --hub-success-hub-illustration-height: 130px;
   --hub-success-link-title-margin-block-start: 6px;
   --hub-success-link-container-margin-block-start: 6px;
-  --hub-address-book-option-select-gap: 12px;
+  --hub-address-book-option-select-gap: 8px;
   --hub-address-book-option-padding: 9px 15px;
   --hub-address-book-remote-form-gap: 3px;
 }
@@ -377,7 +381,7 @@
   --hub-sync-list-option-padding: 9px 15px;
   --hub-success-link-title-margin-block-start: 15px;
   --hub-success-link-container-margin-block-start: 12px;
-  --hub-address-book-option-select-gap: 21px;
+  --hub-address-book-option-select-gap: 20px;
   --hub-address-book-option-padding: 18px 24px;
   --hub-address-book-remote-form-gap: 6px;
 }

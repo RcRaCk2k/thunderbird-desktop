@@ -9,7 +9,7 @@ import { OAuth2Providers } from "resource:///modules/OAuth2Providers.sys.mjs";
 import { enforcePrimaryPassword } from "resource:///modules/PrimaryPassword.sys.mjs";
 
 const log = console.createInstance({
-  prefix: "mailnews.oauth",
+  logModule: "mailnews.oauth",
   maxLogLevel: "Warn",
   maxLogLevelPref: "mailnews.oauth.loglevel",
 });
@@ -87,11 +87,18 @@ OAuth2Module.prototype = {
     );
   },
 
-  initFromHostname(hostname, username, type, customDetails) {
-    if (typeof customDetails == "undefined") {
-      customDetails = null;
-    }
-
+  /**
+   * Look up the OAuth2 provider details for the given hostname, username, and
+   * scope type, with `customDetails` applied if overrides are enabled.
+   *
+   * @param {string} hostname
+   * @param {string} username
+   * @param {string} type
+   * @param {?IOAuth2CustomDetails} customDetails
+   * @returns {?object} - The hostname details from `OAuth2Providers` with
+   *   their `issuerDetails` added, or null if the provider isn't known.
+   */
+  _getProviderDetails(hostname, username, type, customDetails) {
     const overridePrefEnabled = Services.prefs.getBoolPref(
       "experimental.mail.ews.overrideOAuth.enabled",
       false
@@ -105,10 +112,35 @@ OAuth2Module.prototype = {
       : OAuth2Providers.getHostnameDetails(hostname, type, username);
 
     if (!details) {
+      return null;
+    }
+
+    // Find the app key we need for the OAuth2 string. Eventually, this should
+    // be using dynamic client registration, but there are no current
+    // implementations that we can test this with.
+    const issuerDetails = doOverrides
+      ? this._getIssuerWithOverrides(details.issuer, customDetails)
+      : OAuth2Providers.getIssuerDetails(details.issuer);
+
+    return { ...details, issuerDetails };
+  },
+
+  initFromHostname(hostname, username, type, customDetails) {
+    if (typeof customDetails == "undefined") {
+      customDetails = null;
+    }
+
+    const details = this._getProviderDetails(
+      hostname,
+      username,
+      type,
+      customDetails
+    );
+    if (!details) {
       return false;
     }
 
-    const { issuer, allScopes, requiredScopes } = details;
+    const { issuer, allScopes, requiredScopes, issuerDetails } = details;
 
     // Record whether a Thundermail OAuth account has been detected.
     // Used for in-app notification targeting.
@@ -118,13 +150,6 @@ OAuth2Module.prototype = {
         true
       );
     }
-
-    // Find the app key we need for the OAuth2 string. Eventually, this should
-    // be using dynamic client registration, but there are no current
-    // implementations that we can test this with.
-    const issuerDetails = doOverrides
-      ? this._getIssuerWithOverrides(issuer, customDetails)
-      : OAuth2Providers.getIssuerDetails(issuer);
 
     if (!issuerDetails.clientId) {
       return false;
@@ -425,6 +450,8 @@ OAuth2Module.prototype = {
     const request = new OAuth2(this._allScopes, this._issuerDetails);
     request.loginOrigin = this._loginOrigin;
     request.username = this._username;
+    // This only happens when the user asks for it.
+    OAuth2.resetSignIn(request.authorizationEndpoint, this._username);
     request.extraAuthParams = [["login_hint", this._username]];
     request.requestWindowTitle = Services.strings
       .createBundle("chrome://messenger/locale/messenger.properties")
@@ -586,6 +613,17 @@ OAuth2Module.prototype = {
   },
 
   /**
+   * The user asked to sign in, so let it start right away, even if a previous
+   * sign-in timed out, was declined, or is still waiting in the external
+   * browser, e.g. because its tab was closed.
+   */
+  resetSignIn() {
+    if (this._oauth) {
+      OAuth2.resetSignIn(this._oauth.authorizationEndpoint, this._username);
+    }
+  },
+
+  /**
    * Cancel any pending OAuth prompt.
    */
   cancelPrompt() {
@@ -736,6 +774,29 @@ OAuth2Module.prototype = {
 
     return retval;
   },
+};
+
+/**
+ * Like `resetSignIn` for the OAuth2 sign-in of `server`, without creating
+ * an OAuth2 object for it. Does nothing if the server doesn't use OAuth2.
+ *
+ * @param {nsIMsgIncomingServer} server
+ */
+OAuth2Module.resetSignIn = function (server) {
+  if (server.authMethod != Ci.nsMsgAuthMethod.OAuth2) {
+    return;
+  }
+  // The user who signs in, see `initFromMail`.
+  const username = server.getStringValue("oauth2.username") || server.username;
+  const details = OAuth2Module.prototype._getProviderDetails(
+    server.hostname,
+    username,
+    server.type,
+    OAuth2CustomDetails.fromIncomingServer(server)
+  );
+  if (details?.issuerDetails?.authorizationEndpoint) {
+    OAuth2.resetSignIn(details.issuerDetails.authorizationEndpoint, username);
+  }
 };
 
 /**

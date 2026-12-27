@@ -218,27 +218,23 @@ impl<W: Write> Writer<W> {
                     Attribute::WorkGroupSize(ep.workgroup_size),
                 ],
                 ShaderStage::Mesh => {
-                    let mesh_output_name = module.global_variables
-                        [ep.mesh_info.as_ref().unwrap().output_variable]
-                        .name
-                        .clone()
-                        .unwrap();
+                    let output_variable = ep.mesh_info.as_ref().unwrap().output_variable;
+                    let mesh_output_name =
+                        self.names[&NameKey::GlobalVariable(output_variable)].clone();
                     let mut mesh_attrs = vec![
                         Attribute::MeshStage(mesh_output_name),
                         Attribute::WorkGroupSize(ep.workgroup_size),
                     ];
                     if let Some(task_payload) = ep.task_payload {
                         let payload_name =
-                            module.global_variables[task_payload].name.clone().unwrap();
+                            self.names[&NameKey::GlobalVariable(task_payload)].clone();
                         mesh_attrs.push(Attribute::TaskPayload(payload_name));
                     }
                     mesh_attrs
                 }
                 ShaderStage::Task => {
-                    let payload_name = module.global_variables[ep.task_payload.unwrap()]
-                        .name
-                        .clone()
-                        .unwrap();
+                    let task_payload = ep.task_payload.unwrap();
+                    let payload_name = self.names[&NameKey::GlobalVariable(task_payload)].clone();
                     vec![
                         Attribute::Stage(ShaderStage::Task),
                         Attribute::TaskPayload(payload_name),
@@ -247,10 +243,9 @@ impl<W: Write> Writer<W> {
                 }
                 ShaderStage::RayGeneration => vec![Attribute::Stage(ShaderStage::RayGeneration)],
                 ShaderStage::AnyHit | ShaderStage::ClosestHit | ShaderStage::Miss => {
-                    let payload_name = module.global_variables[ep.incoming_ray_payload.unwrap()]
-                        .name
-                        .clone()
-                        .unwrap();
+                    let incoming_payload = ep.incoming_ray_payload.unwrap();
+                    let payload_name =
+                        self.names[&NameKey::GlobalVariable(incoming_payload)].clone();
                     vec![
                         Attribute::Stage(ep.stage),
                         Attribute::IncomingRayPayload(payload_name),
@@ -288,7 +283,9 @@ impl<W: Write> Writer<W> {
         #[derive(Default)]
         struct RequiredEnabled {
             f16: bool,
+            f64: bool,
             int16: bool,
+            int64: bool,
             dual_source_blending: bool,
             clip_distances: bool,
             mesh_shaders: bool,
@@ -359,12 +356,17 @@ impl<W: Write> Writer<W> {
                 | TypeInner::Vector { scalar, .. }
                 | TypeInner::Matrix { scalar, .. } => {
                     needed.f16 |= scalar == crate::Scalar::F16;
+                    needed.f64 |= scalar == crate::Scalar::F64;
                     needed.int16 |= scalar == crate::Scalar::I16 || scalar == crate::Scalar::U16;
+                    needed.int64 |= scalar == crate::Scalar::I64 || scalar == crate::Scalar::U64;
                 }
                 TypeInner::Struct { ref members, .. } => {
                     for binding in members.iter().filter_map(|m| m.binding.as_ref()) {
                         check_binding(binding, &mut needed);
                     }
+                }
+                TypeInner::Atomic(scalar) => {
+                    needed.int64 |= scalar == crate::Scalar::I64 || scalar == crate::Scalar::U64;
                 }
                 TypeInner::CooperativeMatrix { .. } => {
                     needed.cooperative_matrix = true;
@@ -432,6 +434,7 @@ impl<W: Write> Writer<W> {
         }
 
         needed.debug_printf = module.uses_debug_printf();
+        needed.int64 |= module.uses_int64_literals();
 
         // Write required declarations
         let mut any_written = false;
@@ -439,8 +442,16 @@ impl<W: Write> Writer<W> {
             writeln!(self.out, "enable f16;")?;
             any_written = true;
         }
+        if needed.f64 {
+            writeln!(self.out, "enable wgpu_f64;")?;
+            any_written = true;
+        }
         if needed.int16 {
             writeln!(self.out, "enable wgpu_int16;")?;
+            any_written = true;
+        }
+        if needed.int64 {
+            writeln!(self.out, "enable wgpu_int64;")?;
             any_written = true;
         }
         if needed.dual_source_blending {
@@ -1100,9 +1111,7 @@ impl<W: Write> Writer<W> {
                 self.named_expressions.insert(result, res_name);
 
                 write!(self.out, "subgroupBallot(")?;
-                if let Some(predicate) = predicate {
-                    self.write_expr(module, predicate, func_ctx)?;
-                }
+                self.write_expr(module, predicate, func_ctx)?;
                 writeln!(self.out, ");")?;
             }
             Statement::SubgroupCollectiveOperation {
@@ -1220,6 +1229,33 @@ impl<W: Write> Writer<W> {
                     crate::GatherMode::QuadSwap(_) => {}
                 }
                 writeln!(self.out, ");")?;
+            }
+            Statement::SubgroupBallotFindBit {
+                order,
+                argument,
+                result,
+            } => {
+                // Evaluate each ballot word once into a local, rather than
+                // repeatedly writing `argument.x`/`.y`/`.z`/`.w` in the select
+                // chain below.
+                const COMPONENTS: [char; 4] = ['x', 'y', 'z', 'w'];
+                let mut words: [String; 4] = core::array::from_fn(|_| String::new());
+                for (word, &component) in words.iter_mut().zip(&COMPONENTS) {
+                    write!(self.out, "{level}")?;
+                    let name = self.namer.call("");
+                    write!(self.out, "let {name} = ")?;
+                    self.write_expr(module, argument, func_ctx)?;
+                    writeln!(self.out, ".{component};")?;
+                    *word = name;
+                }
+
+                write!(self.out, "{level}")?;
+                let res_name = Baked(result).to_string();
+                self.start_named_expr(module, result, func_ctx, &res_name)?;
+                self.named_expressions.insert(result, res_name);
+
+                self.write_ballot_find_bit(&words, order, 3)?;
+                writeln!(self.out, ";")?;
             }
             Statement::CooperativeStore { target, ref data } => {
                 let suffix = if data.row_major { "T" } else { "" };
@@ -1395,6 +1431,65 @@ impl<W: Write> Writer<W> {
         }
 
         write!(self.out, " = ")?;
+        Ok(())
+    }
+
+    /// Write a polyfill for [`Statement::SubgroupBallotFindBit`], since WGSL has no
+    /// built-in for it: a chain of `select`s over the already-evaluated ballot
+    /// `words` (`words[0..4]` is `x, y, z, w`). `priority` counts up from 0 (the
+    /// lowest-priority word, used as the fallback base case) to 3 (the
+    /// highest-priority word, checked first: `x` for LSB, `w` for MSB), each
+    /// overriding the lower-priority result when that word has any bit set.
+    ///
+    /// [`Statement::SubgroupBallotFindBit`]: crate::Statement::SubgroupBallotFindBit
+    fn write_ballot_find_bit(
+        &mut self,
+        words: &[String; 4],
+        order: crate::BallotFindBitOrder,
+        priority: u32,
+    ) -> BackendResult {
+        let (word_index, base) = match (order, priority) {
+            (crate::BallotFindBitOrder::Lsb, 0) => (3, 96),
+            (crate::BallotFindBitOrder::Lsb, 1) => (2, 64),
+            (crate::BallotFindBitOrder::Lsb, 2) => (1, 32),
+            (crate::BallotFindBitOrder::Lsb, 3) => (0, 0),
+            (crate::BallotFindBitOrder::Msb, 0) => (0, 0),
+            (crate::BallotFindBitOrder::Msb, 1) => (1, 32),
+            (crate::BallotFindBitOrder::Msb, 2) => (2, 64),
+            (crate::BallotFindBitOrder::Msb, 3) => (3, 96),
+            (_, _) => unreachable!(),
+        };
+        let word = &words[word_index];
+
+        if priority == 0 {
+            self.write_ballot_find_bit_value(order, word, base)?;
+        } else {
+            write!(self.out, "select(")?;
+            self.write_ballot_find_bit(words, order, priority - 1)?;
+            write!(self.out, ", ")?;
+            self.write_ballot_find_bit_value(order, word, base)?;
+            write!(self.out, ", {word} != 0u)")?;
+        }
+        Ok(())
+    }
+
+    /// Write `firstTrailingBit`/`firstLeadingBit` applied to an already-evaluated
+    /// ballot word, offset by that word's base invocation index. Used by
+    /// [`Self::write_ballot_find_bit`].
+    fn write_ballot_find_bit_value(
+        &mut self,
+        order: crate::BallotFindBitOrder,
+        word: &str,
+        base: u32,
+    ) -> BackendResult {
+        let math_fn = match order {
+            crate::BallotFindBitOrder::Lsb => "firstTrailingBit",
+            crate::BallotFindBitOrder::Msb => "firstLeadingBit",
+        };
+        write!(self.out, "{math_fn}({word})")?;
+        if base != 0 {
+            write!(self.out, " + {base}u")?;
+        }
         Ok(())
     }
 
@@ -2017,6 +2112,7 @@ impl<W: Write> Writer<W> {
             }
             // Not supported yet
             Expression::RayQueryGetIntersection { .. }
+            | Expression::RayQueryGetCurrentTMax { .. }
             | Expression::RayQueryVertexPositions { .. } => unreachable!(),
             // Nothing to do here, since call expression already cached
             Expression::CallResult(_)
@@ -2263,6 +2359,83 @@ fn map_binding_to_attribute(binding: &crate::Binding) -> Vec<Attribute> {
                 attrs.push(Attribute::PerPrimitive);
             }
             attrs
+        }
+    }
+}
+
+#[cfg(all(test, feature = "wgsl-in"))]
+mod tests {
+    use crate::{
+        back::wgsl::{write_string, WriterFlags},
+        front::wgsl::parse_str,
+        valid::{Capabilities, ValidationFlags, Validator},
+        AddressSpace,
+    };
+
+    #[test]
+    fn entry_point_attributes_use_generated_global_names() {
+        let named_module = parse_str(
+            r#"
+enable wgpu_mesh_shader;
+enable wgpu_ray_tracing_pipeline;
+
+struct VertexOutput {
+    @builtin(position) position: vec4<f32>,
+}
+
+struct PrimitiveOutput {
+    @builtin(triangle_indices) indices: vec3<u32>,
+}
+
+struct MeshOutput {
+    @builtin(vertices) vertices: array<VertexOutput, 3>,
+    @builtin(primitives) primitives: array<PrimitiveOutput, 1>,
+    @builtin(vertex_count) vertex_count: u32,
+    @builtin(primitive_count) primitive_count: u32,
+}
+
+var<workgroup> mesh_output0: MeshOutput;
+var<task_payload> task_payload0: u32;
+var<incoming_ray_payload> incoming_payload0: u32;
+
+@task @payload(task_payload0) @workgroup_size(1)
+fn task_main() -> @builtin(mesh_task_size) vec3<u32> {
+    return vec3(1u, 1u, 1u);
+}
+
+@mesh(mesh_output0) @payload(task_payload0) @workgroup_size(1)
+fn mesh_main() {}
+
+@miss @incoming_payload(incoming_payload0)
+fn miss_main() {}
+"#,
+        )
+        .unwrap();
+
+        let mut unnamed_module = named_module.clone();
+        for (_, global) in unnamed_module.global_variables.iter_mut() {
+            global.name = None;
+        }
+
+        let mut validator = Validator::new(
+            ValidationFlags::all(),
+            Capabilities::MESH_SHADER | Capabilities::RAY_TRACING_PIPELINE,
+        );
+        for module in [&named_module, &unnamed_module] {
+            let info = validator.validate(module).unwrap();
+            let output = write_string(module, &info, WriterFlags::empty()).unwrap();
+            let reparsed = parse_str(&output).unwrap();
+            validator.validate(&reparsed).unwrap();
+
+            let &[ref task, ref mesh, ref miss] = reparsed.entry_points.as_slice() else {
+                panic!("expected task, mesh, and miss entry points");
+            };
+            assert_eq!(mesh.task_payload, task.task_payload);
+            let incoming_payload = miss.incoming_ray_payload.unwrap();
+            assert_eq!(
+                reparsed.global_variables[incoming_payload].space,
+                AddressSpace::IncomingRayPayload,
+            );
         }
     }
 }

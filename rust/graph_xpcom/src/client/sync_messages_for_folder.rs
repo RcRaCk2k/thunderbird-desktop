@@ -22,7 +22,7 @@ use protocol_shared::{
     client::DoOperation,
     headerblock_xpcom::{HeaderBlock, rfc5322_header},
     headers::Mailbox,
-    safe_xpcom::{SafeExchangeFolderInfo, SafeExchangeMessageSyncListener},
+    safe_xpcom::{MessageSyncDetails, SafeExchangeFolderInfo, SafeExchangeMessageSyncListener},
 };
 use rustc_hash::FxHashSet;
 use time::{
@@ -75,6 +75,7 @@ impl DoSyncMessagesForFolder<'_> {
                     MessageSelection::CcRecipients,
                     MessageSelection::From,
                     MessageSelection::Flag,
+                    MessageSelection::HasAttachments,
                     MessageSelection::Importance,
                     MessageSelection::InternetMessageHeaders,
                     MessageSelection::InternetMessageId,
@@ -119,7 +120,7 @@ impl DoSyncMessagesForFolder<'_> {
                             .unwrap_or(0);
                         let message_id = message.outlook_item.entity.id.required("message id")?;
                         deletion_candidates.remove(&message_id);
-                        let is_read = message.is_read.required("message is_read")?;
+                        let is_read = message.is_read.flatten().unwrap_or(true);
                         let is_flagged = matches!(
                             message.flag,
                             Some(FollowupFlag {
@@ -139,26 +140,21 @@ impl DoSyncMessagesForFolder<'_> {
                         // distinguish new and updated objects, so it's tracked
                         // here by attempting to modify the messages and falling
                         // back to creating them.
-                        let result = self.listener.on_message_updated(
-                            message_id.clone(),
-                            header_block.clone(),
+                        let details = MessageSyncDetails {
+                            message_id: &message_id,
+                            header_block,
                             message_size,
                             is_read,
                             is_flagged,
                             preview_text,
-                        );
+                            has_attachments: message.has_attachments.flatten().unwrap_or_default(),
+                        };
+                        let result = self.listener.on_message_updated(&details);
 
                         if let Err(nserror::NS_MSG_MESSAGE_NOT_FOUND) = result {
                             log::debug!("Creating message {message_id}");
 
-                            self.listener.on_message_created(
-                                message_id,
-                                header_block,
-                                message_size,
-                                is_read,
-                                is_flagged,
-                                preview_text,
-                            )?;
+                            self.listener.on_message_created(&details)?;
                         } else {
                             result?;
                             log::debug!("Updated message {message_id}");
@@ -363,5 +359,5 @@ fn recipient_to_string(recipient: &Recipient) -> Option<String> {
         email_address: email_address.as_deref(),
     };
 
-    Some(mailbox.to_string())
+    Some(mailbox.to_mime_string().unwrap_or_default())
 }

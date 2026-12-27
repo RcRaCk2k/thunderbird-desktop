@@ -174,16 +174,18 @@ menulist::part(dropmarker-icon) {
 
 #paneDeck {
   inline-size: 100%;
+  padding-block-start: 40px;
 }
 
-#policies-container,
 #searchInput {
-  /* If these sizes change, update the scroll margin of .subcategory. */
-  min-block-size: var(--button-height);
-  margin: 20px 0 30px;
+  margin: 20px 6px;
+  padding-block: 9px;
 }
 
 #policies-container {
+  /* If these sizes change, update the scroll margin of .subcategory. */
+  min-block-size: var(--button-height);
+  margin: 20px 0 30px;
   margin-inline-end: var(--space-large);
   /* Make sure the container is at least the same height as the searchbox.
      This is needed in addition to the min-height above to make the info icon
@@ -271,7 +273,7 @@ menulist::part(dropmarker-icon) {
     forced-color-adjust: none;
   }
 
-  @media (forced-colors: active) {
+  @media (forced-colors) {
     &::before {
       border-block-start-color: CanvasText;
     }
@@ -320,6 +322,7 @@ tabpanel > hbox > description {
 #categories {
   overflow: visible;
   min-block-size: auto;
+  margin-block-start: 0 !important; /* Override toolkit's common-shared.css. */
 }
 
 .sidebar-footer-link {
@@ -1157,13 +1160,6 @@ calendar-notifications-setting {
   }
 }
 
-/* Feature labels */
-
-.align-baseline {
-  align-items: baseline;
-  gap: calc(4 * var(--space-step));
-}
-
 .settings-callout {
   margin-block-end: calc(3 * var(--space-base));
   padding: calc(2 * var(--space-base));
@@ -1401,7 +1397,7 @@ qr-code-wizard {
     block-size: 12px;
     inline-size: 12px;
     border-radius: 6px;
-    background-color: AccentColor;
+    background-color: var(--selected-item-color);
     box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.15);
   }
 
@@ -1448,7 +1444,7 @@ qr-code-wizard {
       border-radius: 6px;
       margin-inline-end: 6px;
       padding-inline: 0;
-      background-color: AccentColor;
+      background-color: var(--selected-item-color);
       box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.15);
       visibility: visible;
     }

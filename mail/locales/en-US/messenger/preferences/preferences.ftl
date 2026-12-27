@@ -68,7 +68,7 @@ general-updates-header = Updates
 
 general-network-and-storage-header = Network and storage
 
-general-search-performance-label = Search & performance
+general-search-label = Search
 
 compose-writing-emails-header = Writing emails
 
@@ -294,9 +294,11 @@ date-time-regional-locale =
 
 display-language-legend = Display language
 
-allow-graphics-accel =
+performance-and-motion-legend = Performance and motion
+
+appearance-allow-graphics-accel =
     .label = Use graphics acceleration for smoother scrolling and performance
-    .accesskey = h
+    .accesskey = f
 
 storage-format-label =
     .value = Storage format for new accounts:
@@ -311,9 +313,13 @@ scrolling-legend = Scrolling
 enable-autoscroll-label =
     .label = Enable auto-scrolling
     .accesskey = g
-smooth-scrolling-label =
+enable-autoscroll-description = Middle-click, then move the pointer to scroll. The farther the pointer moves, the faster it scrolls. Click again or press Esc to stop.
+
+appearance-smooth-scrolling-label =
     .label = Use smooth scrolling
-    .accesskey = m
+    .accesskey = U
+smooth-scrolling-description = Scrolls seamlessly, instead of moving in sudden stops
+
 browsing-gtk-use-non-overlay-scrollbars =
     .label = Always show scrollbars
     .accesskey = c
@@ -675,17 +681,17 @@ conversation-view-beta-badge = Beta
 
 conversation-view-try-beta-link = Try it in Beta Features
 
-dark-mode-message-appearance = Message appearance
+dark-mode-message-body-legend = Dark mode for message body
 
-dark-mode-checkbox-label =
-    .label = Use dark mode for message text
+dark-mode-show-messages-checkbox =
+    .label = Show messages in dark mode
     .accesskey = d
-dark-mode-message-text-description = Applies a dark background to all incoming messages, even if the sender formatted them in light colors.
+dark-mode-show-messages-description = Displays every message on a dark background, even when the sender used light colors.
 
-dark-message-mode-toggle-label =
-    .label = Show dark message mode toggle
-    .accesskey = t
-dark-mode-toggle-description = Lets you quickly switch an email back to light mode while reading, without changing your main settings.
+dark-mode-toggle-button-checkbox =
+    .label = Add a light and dark toggle button to messages
+    .accesskey = m
+dark-mode-toggle-button-description = Adds a button to the message header that switches one message between light and dark. The setting above stays the same.
 
 general-folder-settings-header = Folder settings
 
@@ -1254,17 +1260,9 @@ chat-variant-label =
     .value = Variant:
     .accesskey = V
 
-# This is used to determine the width of the search field in about:preferences,
-# in order to make the entire placeholder string visible
-#
 # Please keep the placeholder string short to avoid truncation.
-#
-# Notice: The value of the `.style` attribute is a CSS string, and the `width`
-# is the name of the CSS property. It is intended only to adjust the element's width.
-# Do not translate.
-search-preferences-input2 =
-    .style = width: 15.4em
-    .placeholder = Find in Settings
+search-settings-input =
+    .placeholder = Search settings…
 
 managed-by-organization-notice = { -brand-short-name } is managed by an organization.
 
@@ -1490,6 +1488,12 @@ accent-color-design =
     .label = Match the design
 
 accent-color-disabled-description = Accent colors are not supported in High Contrast mode.
+
+appearance-themes-from-addons-legend = Themes from add-ons
+
+appearance-find-and-manage-themes-button =
+    .label = Find and manage themes
+    .accesskey = F
 
 default-message-list-legend = Message List
 

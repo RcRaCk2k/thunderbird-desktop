@@ -104,7 +104,6 @@ export class GraphCalendarAttendee {
   type;
 
   /**
-   *
    * @param {EmailAddress} emailAddress
    * @param {string} status
    * @param {string} type
@@ -134,6 +133,42 @@ export class GraphCalendarAttendee {
  */
 
 /**
+ * Representation of a calendar event body, which in Graph is represented as an
+ * `ItemBody`.
+ *
+ * See
+ * https://learn.microsoft.com/en-us/graph/api/resources/itembody?view=graph-rest-1.0
+ */
+export class GraphCalendarBody {
+  /**
+   * @type {string}
+   */
+  content;
+
+  /**
+   * The content type of the event's description. Must be either "text" or
+   * "html".
+   */
+  contentType;
+
+  /**
+   * @param {string} content - The event's description.
+   * @param {string} contentType - Either "text" or "html".
+   */
+  constructor(content, contentType) {
+    this.content = content;
+    this.contentType = contentType;
+  }
+
+  toJSON() {
+    return {
+      content: this.content,
+      contentType: this.contentType,
+    };
+  }
+}
+
+/**
  * Graph's representation of a calendar event.
  */
 export class GraphCalendarEvent {
@@ -149,9 +184,9 @@ export class GraphCalendarEvent {
    * @param {GraphDateTimeTimeZone} startDateTime
    * @param {GraphDateTimeTimeZone} endDateTime
    * @param {GraphCalendarAttendee[]} attendees
+   * @param {GraphCalendarBody} body
    * @param {object} [details] - Further optional properties of the event.
    * @param {string} [details.location] - Display name of the location.
-   * @param {{contentType: string, content: string}} [details.body]
    * @param {boolean} [details.isAllDay]
    * @param {string} [details.type] - The Graph event type.
    * @param {object} [details.recurrence] - The Graph `patternedRecurrence` of a
@@ -169,9 +204,9 @@ export class GraphCalendarEvent {
     startDateTime,
     endDateTime,
     attendees = [],
+    body = new GraphCalendarBody("", "html"),
     {
       location = "",
-      body = { contentType: "text", content: "" },
       isAllDay = false,
       type = "singleInstance",
       recurrence = null,
@@ -222,10 +257,10 @@ export class GraphCalendarEvent {
       subject: this.subject,
       start: this.startDateTime,
       end: this.endDateTime,
+      isAllDay: this.isAllDay,
       attendees: this.attendees.map(x => x.toJSON()),
       location: { displayName: this.location },
-      body: this.body,
-      isAllDay: this.isAllDay,
+      body: this.body.toJSON(),
       type: this.type,
       seriesMasterId: null,
       originalStart: this.originalStart,

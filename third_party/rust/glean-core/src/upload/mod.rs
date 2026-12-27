@@ -399,7 +399,7 @@ impl PingUploadManager {
                 if let ErrorKind::PingBodyOverflow(s) = e.kind() {
                     self.upload_metrics
                         .discarded_exceeding_pings_size
-                        .accumulate_sync(glean, *s as i64 / 1024);
+                        .accumulate_sync(glean, *s as u64 / 1024);
                 }
 
                 None
@@ -500,7 +500,7 @@ impl PingUploadManager {
             // Thus, we reverse the order of the pending pings vector,
             // so that we iterate in descending order (newest -> oldest).
             cached_pings.pending_pings.reverse();
-            cached_pings.pending_pings.retain(|(file_size, PingPayload {document_id, ..})| {
+            cached_pings.pending_pings.retain(|(file_size, PingPayload {document_id, ping_name, ..})| {
                 pending_pings_count += 1;
                 pending_pings_directory_size += file_size;
 
@@ -534,6 +534,10 @@ impl PingUploadManager {
                             .get(reason)
                             .add_sync(glean, 1);
                     }
+                    self.upload_metrics
+                        .pending_pings_deleted_by_type
+                        .get(ping_name)
+                        .add_sync(glean, 1);
                     return false;
                 }
 
@@ -544,7 +548,7 @@ impl PingUploadManager {
             cached_pings.pending_pings.reverse();
             self.upload_metrics
                 .pending_pings_directory_size
-                .accumulate_sync(glean, pending_pings_directory_size as i64 / 1024);
+                .accumulate_sync(glean, pending_pings_directory_size / 1024);
 
             // Enqueue the remaining pending pings and
             // enqueue all deletion-request pings.
@@ -584,6 +588,18 @@ impl PingUploadManager {
 
     pub(crate) fn set_max_pending_pings_directory_size(&mut self, n: u64) {
         self.policy.set_max_pending_pings_directory_size(Some(n));
+    }
+
+    pub(crate) fn set_max_recoverable_failures(&mut self, n: u32) {
+        self.policy.set_max_recoverable_failures(Some(n));
+    }
+
+    pub(crate) fn set_max_wait_attempts(&mut self, n: u32) {
+        self.policy.set_max_wait_attempts(Some(n));
+    }
+
+    pub(crate) fn set_max_ping_body_size(&mut self, n: u64) {
+        self.policy.set_max_ping_body_size(Some(n));
     }
 
     /// Reads a ping file, creates a `PingRequest` and adds it to the queue.
@@ -714,7 +730,7 @@ impl PingUploadManager {
     ///
     /// # Returns
     ///
-    /// The next [`PingUploadTask`](enum.PingUploadTask.html).
+    /// The next [`PingUploadTask`].
     pub fn get_upload_task(&self, glean: &Glean, log_ping: bool) -> PingUploadTask {
         let task = self.get_upload_task_internal(glean, log_ping);
 
@@ -1733,7 +1749,7 @@ mod test {
 
         // Verify that the correct number of deleted pings was recorded
         assert_eq!(
-            (n - count_quota) as i32,
+            (n - count_quota) as u32,
             upload_manager
                 .upload_metrics
                 .deleted_pings_after_quota_hit
@@ -1741,7 +1757,7 @@ mod test {
                 .unwrap()
         );
         assert_eq!(
-            n as i32,
+            n as u32,
             upload_manager
                 .upload_metrics
                 .pending_pings
@@ -1818,7 +1834,7 @@ mod test {
 
         // Verify that the correct number of deleted pings was recorded
         assert_eq!(
-            (n - expected_number_of_pings) as i32,
+            (n - expected_number_of_pings) as u32,
             upload_manager
                 .upload_metrics
                 .deleted_pings_after_quota_hit
@@ -1826,7 +1842,7 @@ mod test {
                 .unwrap()
         );
         assert_eq!(
-            n as i32,
+            n as u32,
             upload_manager
                 .upload_metrics
                 .pending_pings
@@ -1835,7 +1851,7 @@ mod test {
         );
         // Verify the labeled deletion counter attributes deletions to size_quota
         assert_eq!(
-            (n - expected_number_of_pings) as i32,
+            (n - expected_number_of_pings) as u32,
             upload_manager
                 .upload_metrics
                 .pending_pings_deleted
@@ -1849,6 +1865,16 @@ mod test {
             .get("count_quota")
             .get_value(&glean, Some("health"))
             .is_none());
+        // Verify we count all the deleted pings by type.
+        assert_eq!(
+            (n - expected_number_of_pings) as u32,
+            upload_manager
+                .upload_metrics
+                .pending_pings_deleted_by_type
+                .get("test")
+                .get_value(&glean, Some("health"))
+                .unwrap()
+        );
     }
 
     #[test]
@@ -1918,7 +1944,7 @@ mod test {
 
         // Verify that the correct number of deleted pings was recorded
         assert_eq!(
-            (n - expected_number_of_pings) as i32,
+            (n - expected_number_of_pings) as u32,
             upload_manager
                 .upload_metrics
                 .deleted_pings_after_quota_hit
@@ -1926,7 +1952,7 @@ mod test {
                 .unwrap()
         );
         assert_eq!(
-            n as i32,
+            n as u32,
             upload_manager
                 .upload_metrics
                 .pending_pings
@@ -1935,7 +1961,7 @@ mod test {
         );
         // Verify the labeled deletion counter attributes deletions to count_quota
         assert_eq!(
-            (n - expected_number_of_pings) as i32,
+            (n - expected_number_of_pings) as u32,
             upload_manager
                 .upload_metrics
                 .pending_pings_deleted
@@ -1949,6 +1975,16 @@ mod test {
             .get("size_quota")
             .get_value(&glean, Some("health"))
             .is_none());
+        // Verify we count all the deleted pings by type.
+        assert_eq!(
+            (n - expected_number_of_pings) as u32,
+            upload_manager
+                .upload_metrics
+                .pending_pings_deleted_by_type
+                .get("test")
+                .get_value(&glean, Some("health"))
+                .unwrap()
+        );
     }
 
     #[test]
@@ -1994,6 +2030,12 @@ mod test {
             .get("size_quota")
             .get_value(&glean, Some("health"))
             .is_none());
+        assert!(upload_manager
+            .upload_metrics
+            .pending_pings_deleted_by_type
+            .get("test")
+            .get_value(&glean, Some("health"))
+            .is_none());
     }
 
     #[test]
@@ -2018,12 +2060,12 @@ mod test {
     }
 
     #[test]
-    fn maximum_wait_attemps_is_enforced() {
+    fn maximum_wait_attempts_is_enforced() {
         let (glean, dir) = new_glean(None);
 
         let mut upload_manager = PingUploadManager::no_policy(dir.path());
 
-        // Define a max_wait_attemps policy, this is disabled for tests by default.
+        // Define a max_wait_attempts policy, this is disabled for tests by default.
         let max_wait_attempts = 3;
         upload_manager
             .policy
@@ -2254,5 +2296,142 @@ mod test {
 
         // Verify that after request is returned, none are left
         assert_eq!(glean.get_upload_task(), PingUploadTask::done());
+    }
+
+    #[test]
+    fn reports_discarded_pings_by_doctype() {
+        let (mut glean, dir) = new_glean(None);
+
+        // Register a ping for testing
+        let ping_type = PingType::new(
+            "test",
+            true,
+            /* send_if_empty */ true,
+            true,
+            true,
+            true,
+            vec![],
+            vec![],
+            true,
+            vec![],
+        );
+        glean.register_ping_type(&ping_type);
+        // Annnnd, another one.
+        let ping_type2 = PingType::new(
+            "test-2",
+            true,
+            /* send_if_empty */ true,
+            true,
+            true,
+            true,
+            vec![],
+            vec![],
+            true,
+            vec![],
+        );
+        glean.register_ping_type(&ping_type2);
+
+        let expected_number_of_pings = 3;
+        // The number of "test" pings we fill the pending pings directory with.
+        let n = 10;
+        // The number of "test2" pings we fill the pending pings directory with.
+        let n2 = 5;
+
+        // Submit the "test" ping multiple times
+        for _ in 0..n {
+            ping_type.submit_sync(&glean, None);
+        }
+        // Submit the "test-2" ping multiple times
+        for _ in 0..n2 {
+            ping_type2.submit_sync(&glean, None);
+        }
+
+        let directory_manager = PingDirectoryManager::new(dir.path());
+        let pending_pings = directory_manager.process_dirs().pending_pings;
+        // The pending pings array is sorted by date in ascending order,
+        // the newest element is the last one.
+        let expected_pings = pending_pings
+            .iter()
+            .rev()
+            .take(expected_number_of_pings)
+            .map(|(_, ping)| ping.document_id.clone())
+            .collect::<Vec<_>>();
+
+        // Create a new upload manager pointing to the same data_path as the glean instance.
+        let mut upload_manager = PingUploadManager::no_policy(dir.path());
+
+        upload_manager
+            .policy
+            .set_max_pending_pings_count(Some(expected_number_of_pings as u64));
+
+        // Get a task once
+        // One ping should have been enqueued.
+        // Make sure it is the newest ping.
+        for ping_id in expected_pings.iter().rev() {
+            match upload_manager.get_upload_task(&glean, false) {
+                PingUploadTask::Upload { request } => assert_eq!(&request.document_id, ping_id),
+                _ => panic!("Expected upload manager to return the next request!"),
+            }
+        }
+
+        // Verify that no other requests were returned,
+        // they should all have been deleted because pending pings quota was hit.
+        assert_eq!(
+            upload_manager.get_upload_task(&glean, false),
+            PingUploadTask::done()
+        );
+
+        // Verify that the correct number of deleted pings was recorded
+        assert_eq!(
+            (n + n2 - expected_number_of_pings) as u32,
+            upload_manager
+                .upload_metrics
+                .deleted_pings_after_quota_hit
+                .get_value(&glean, Some("metrics"))
+                .unwrap()
+        );
+        assert_eq!(
+            (n + n2) as u32,
+            upload_manager
+                .upload_metrics
+                .pending_pings
+                .get_value(&glean, Some("metrics"))
+                .unwrap()
+        );
+        // Verify the labeled deletion counter attributes deletions to count_quota
+        assert_eq!(
+            (n + n2 - expected_number_of_pings) as u32,
+            upload_manager
+                .upload_metrics
+                .pending_pings_deleted
+                .get("count_quota")
+                .get_value(&glean, Some("health"))
+                .unwrap()
+        );
+        assert!(upload_manager
+            .upload_metrics
+            .pending_pings_deleted
+            .get("size_quota")
+            .get_value(&glean, Some("health"))
+            .is_none());
+        // Verify we count all the deleted pings by type.
+        assert_eq!(
+            n as u32,
+            upload_manager
+                .upload_metrics
+                .pending_pings_deleted_by_type
+                .get("test")
+                .get_value(&glean, Some("health"))
+                .unwrap()
+        );
+        assert_eq!(
+            (n2 - expected_number_of_pings) as u32,
+            upload_manager
+                .upload_metrics
+                .pending_pings_deleted_by_type
+                .get("test-2")
+                .get_value(&glean, Some("health"))
+                .unwrap()
+        );
     }
 }

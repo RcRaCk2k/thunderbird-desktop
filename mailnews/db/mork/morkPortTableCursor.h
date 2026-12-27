@@ -45,22 +45,6 @@ class morkPortTableCursor : public morkCursor,
   // mork_u1    mCursor_Pad[ 3 ]; // explicitly pad to u4 alignment
 
  public:  // state is public because the entire Mork system is private
-  // { ----- begin attribute methods -----
-  NS_IMETHOD SetPort(nsIMdbEnv* ev,
-                     nsIMdbPort* ioPort) override;  // sets pos to -1
-  NS_IMETHOD GetPort(nsIMdbEnv* ev, nsIMdbPort** acqPort) override;
-
-  NS_IMETHOD SetRowScope(nsIMdbEnv* ev,  // sets pos to -1
-                         mdb_scope inRowScope) override;
-  NS_IMETHOD GetRowScope(nsIMdbEnv* ev, mdb_scope* outRowScope) override;
-  // setting row scope to zero iterates over all row scopes in port
-
-  NS_IMETHOD SetTableKind(nsIMdbEnv* ev,  // sets pos to -1
-                          mdb_kind inTableKind) override;
-  NS_IMETHOD GetTableKind(nsIMdbEnv* ev, mdb_kind* outTableKind) override;
-  // setting table kind to zero iterates over all table kinds in row scope
-  // } ----- end attribute methods -----
-
   // { ----- begin table iteration methods -----
   NS_IMETHOD NextTable(                  // get table at next position in the db
       nsIMdbEnv* ev,                     // context
@@ -84,7 +68,6 @@ class morkPortTableCursor : public morkCursor,
 
   mork_bool mPortTableCursor_TablesDidEnd;  // no more tables?
   mork_bool mPortTableCursor_SpacesDidEnd;  // no more spaces?
-  mork_u1 mPortTableCursor_Pad[2];          // for u4 alignment
 
   // { ===== begin morkNode interface =====
  public:                                             // morkNode virtual methods
@@ -123,17 +106,6 @@ class morkPortTableCursor : public morkCursor,
 
   mork_bool SetRowScope(morkEnv* ev, mork_scope inRowScope);
   mork_bool SetTableKind(morkEnv* ev, mork_kind inTableKind);
-
- public:  // typesafe refcounting inlines calling inherited morkNode methods
-  static void SlotWeakPortTableCursor(morkPortTableCursor* me, morkEnv* ev,
-                                      morkPortTableCursor** ioSlot) {
-    morkNode::SlotWeakNode((morkNode*)me, ev, (morkNode**)ioSlot);
-  }
-
-  static void SlotStrongPortTableCursor(morkPortTableCursor* me, morkEnv* ev,
-                                        morkPortTableCursor** ioSlot) {
-    morkNode::SlotStrongNode((morkNode*)me, ev, (morkNode**)ioSlot);
-  }
 };
 
 // 456789_123456789_123456789_123456789_123456789_123456789_123456789_123456789

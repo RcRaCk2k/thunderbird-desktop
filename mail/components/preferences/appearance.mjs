@@ -13,6 +13,8 @@ ChromeUtils.defineESModuleGetters(lazy, {
 Preferences.addAll([
   { id: "mail.appearance.design", type: "string" },
   { id: "mail.appearance.accentColor", type: "string" },
+  { id: "mail.dark-reader.enabled", type: "bool" },
+  { id: "mail.dark-reader.show-toggle", type: "bool" },
   { id: "mail.threadpane.listview", type: "int" },
   { id: "mail.threadpane.cardsview.rowcount", type: "int" },
   { id: "mailnews.default_view_flags", type: "int" },
@@ -20,7 +22,11 @@ Preferences.addAll([
   { id: "mailnews.default_sort_order", type: "int" },
   { id: "mail.tabs.drawInTitlebar", type: "bool" },
   { id: "mail.tabs.autoHide", type: "bool" },
+  { id: "general.autoScroll", type: "bool" },
+  { id: "general.smoothScroll", type: "bool" },
+  { id: "widget.gtk.overlay-scrollbars.enabled", type: "bool", inverted: true },
   { id: "mail.threadpane.table.horizontal_scroll", type: "bool" },
+  { id: "layers.acceleration.disabled", type: "bool", inverted: true },
 ]);
 
 ChromeUtils.defineLazyGetter(lazy, "notification", () => {
@@ -45,6 +51,14 @@ export const appearancePane = {
    * Add event listeners to the various interactive elements of the pane.
    */
   addEventListeners() {
+    document
+      .getElementById("findAndManageThemesButton")
+      .addEventListener("command", () => {
+        window.browsingContext.topChromeWindow.openAddonsMgr(
+          "addons://list/theme"
+        );
+      });
+
     document.getElementById("applyAll").addEventListener("command", () => {
       this.applyViewToAll();
     });

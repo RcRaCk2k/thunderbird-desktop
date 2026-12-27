@@ -1,4 +1,4 @@
-import * as pvtsutils from "pvtsutils";
+import { hex, toUint8Array, type BufferSource } from "@peculiar/utils";
 import { EMPTY_STRING, EMPTY_VIEW } from "./constants";
 
 export interface ILocalBaseBlock {
@@ -13,11 +13,11 @@ export interface LocalBaseBlockJson extends ILocalBaseBlock {
 }
 
 export interface LocalBaseBlockParams extends Partial<ILocalBaseBlock> {
-  valueBeforeDecode?: pvtsutils.BufferSource;
+  valueBeforeDecode?: BufferSource;
 }
 
 export interface LocalBaseBlockConstructor<T extends LocalBaseBlock = LocalBaseBlock> {
-  new(...args: any[]): T;
+  new (...args: any[]): T;
   prototype: T;
   NAME: string;
   blockName(): string;
@@ -27,7 +27,6 @@ export interface LocalBaseBlockConstructor<T extends LocalBaseBlock = LocalBaseB
  * Class used as a base block for all remaining ASN.1 classes
  */
 export class LocalBaseBlock implements ILocalBaseBlock {
-
   /**
    * Name of the block
    */
@@ -49,12 +48,14 @@ export class LocalBaseBlock implements ILocalBaseBlock {
   public get valueBeforeDecode(): ArrayBuffer {
     return this.valueBeforeDecodeView.slice().buffer;
   }
+
   /**
    * @deprecated since version 3.0.0
    */
   public set valueBeforeDecode(value: ArrayBuffer) {
     this.valueBeforeDecodeView = new Uint8Array(value);
   }
+
   /**
    * @since 3.0.0
    */
@@ -64,16 +65,11 @@ export class LocalBaseBlock implements ILocalBaseBlock {
    * Creates and initializes an object instance of that class
    * @param param0 Initialization parameters
    */
-  constructor({
-    blockLength = 0,
-    error = EMPTY_STRING,
-    warnings = [],
-    valueBeforeDecode = EMPTY_VIEW,
-  }: LocalBaseBlockParams = {}) {
+  constructor({ blockLength = 0, error = EMPTY_STRING, warnings = [], valueBeforeDecode = EMPTY_VIEW }: LocalBaseBlockParams = {}) {
     this.blockLength = blockLength;
     this.error = error;
     this.warnings = warnings;
-    this.valueBeforeDecodeView = pvtsutils.BufferSourceConverter.toUint8Array(valueBeforeDecode);
+    this.valueBeforeDecodeView = toUint8Array(valueBeforeDecode);
   }
 
   /**
@@ -86,8 +82,7 @@ export class LocalBaseBlock implements ILocalBaseBlock {
       blockLength: this.blockLength,
       error: this.error,
       warnings: this.warnings,
-      valueBeforeDecode: pvtsutils.Convert.ToHex(this.valueBeforeDecodeView),
+      valueBeforeDecode: hex.encode(this.valueBeforeDecodeView),
     };
   }
-
 }

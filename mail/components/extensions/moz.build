@@ -7,11 +7,16 @@ EXTRA_COMPONENTS += [
 ]
 
 EXTRA_JS_MODULES += [
-    "ExtensionAccounts.sys.mjs",
     "ExtensionBrowsingData.sys.mjs",
+]
+
+MOZ_SRC_FILES += [
+    "ExtensionAccounts.sys.mjs",
     "ExtensionMailTabs.sys.mjs",
     "ExtensionMessages.sys.mjs",
     "ExtensionPopups.sys.mjs",
+    "ExtensionScripts.sys.mjs",
+    "ExtensionScriptsChild.sys.mjs",
     "ExtensionSpaces.sys.mjs",
     "ExtensionToolbarButtons.sys.mjs",
     "ExtensionUtilities.sys.mjs",

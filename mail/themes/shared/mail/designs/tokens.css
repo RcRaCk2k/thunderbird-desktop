@@ -36,6 +36,7 @@
       --color-surface-raised: var(--design-content);
       --color-surface-subtle: var(--design-list);
       --color-surface-lower: var(--design-chrome);
+      --color-surface-deep: var(--design-line);
       --color-surface-border: var(--design-line);
       --color-surface-border-intense: var(--layout-border-1);
       --color-text-base: var(--design-ink);

@@ -286,7 +286,7 @@ const SERVER_BUSY_RESPONSE = `<?xml version="1.0" encoding="utf-8"?>
  * https://learn.microsoft.com/en-us/previous-versions/office/developer/exchange-server-2010/hh545614(v=exchg.140)
  */
 function buildInternetMessageHeaders(doc, syntheticMsg) {
-  const excluded = ["To", "From"];
+  const excluded = ["To", "From", "Cc"];
 
   const containerEl = doc.createElement("t:InternetMessageHeaders");
   for (const [name, value] of Object.entries(syntheticMsg.headers)) {
@@ -1422,6 +1422,13 @@ export class EwsServer extends MockServer {
         const isReadEl = resDoc.createElement("t:IsRead");
         isReadEl.textContent = item.syntheticMessage.metaState.read;
         messageEl.appendChild(isReadEl);
+
+        const { hasAttachments } = item.syntheticMessage.metaState;
+        if (hasAttachments !== undefined) {
+          const hasAttachmentsEl = resDoc.createElement("t:HasAttachments");
+          hasAttachmentsEl.textContent = hasAttachments;
+          messageEl.appendChild(hasAttachmentsEl);
+        }
 
         const sizeEl = resDoc.createElement("t:Size");
         sizeEl.textContent = item.syntheticMessage.toMessageString().length;

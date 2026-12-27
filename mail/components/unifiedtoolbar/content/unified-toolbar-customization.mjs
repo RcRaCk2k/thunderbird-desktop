@@ -2,15 +2,15 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, you can obtain one at http://mozilla.org/MPL/2.0/. */
 
-/* import-globals-from ../../../base/content/spacesToolbar.js */
-/* import-globals-from ../../../base/content/utilityOverlay.js */
+/* globals gSpacesToolbar */ // from spacesToolbar.js
+/* globals openPreferencesTab */ // from utilityOverlay.js
 
 import {
   storeState,
   getState,
 } from "resource:///modules/CustomizationState.mjs";
-import "./unified-toolbar-tab.mjs"; // eslint-disable-line import-x/no-unassigned-import
-import "./unified-toolbar-customization-pane.mjs"; // eslint-disable-line import-x/no-unassigned-import
+import "./unified-toolbar-tab.mjs";
+import "./unified-toolbar-customization-pane.mjs";
 import {
   BUTTON_STYLE_MAP,
   BUTTON_STYLE_PREF,

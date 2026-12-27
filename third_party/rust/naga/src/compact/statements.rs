@@ -142,9 +142,7 @@ impl FunctionTracer<'_> {
                         self.trace_ray_query_function(fun);
                     }
                     St::SubgroupBallot { result, predicate } => {
-                        if let Some(predicate) = predicate {
-                            self.expressions_used.insert(predicate);
-                        }
+                        self.expressions_used.insert(predicate);
                         self.expressions_used.insert(result);
                     }
                     St::SubgroupCollectiveOperation {
@@ -173,6 +171,14 @@ impl FunctionTracer<'_> {
                             }
                             crate::GatherMode::QuadSwap(_) => {}
                         }
+                        self.expressions_used.insert(argument);
+                        self.expressions_used.insert(result);
+                    }
+                    St::SubgroupBallotFindBit {
+                        order: _,
+                        argument,
+                        result,
+                    } => {
                         self.expressions_used.insert(argument);
                         self.expressions_used.insert(result);
                     }
@@ -434,9 +440,7 @@ impl FunctionMap {
                         ref mut result,
                         ref mut predicate,
                     } => {
-                        if let Some(ref mut predicate) = *predicate {
-                            adjust(predicate);
-                        }
+                        adjust(predicate);
                         adjust(result);
                     }
                     St::SubgroupCollectiveOperation {
@@ -463,6 +467,14 @@ impl FunctionMap {
                             | crate::GatherMode::QuadBroadcast(ref mut index) => adjust(index),
                             crate::GatherMode::QuadSwap(_) => {}
                         }
+                        adjust(argument);
+                        adjust(result);
+                    }
+                    St::SubgroupBallotFindBit {
+                        order: _,
+                        ref mut argument,
+                        ref mut result,
+                    } => {
                         adjust(argument);
                         adjust(result);
                     }

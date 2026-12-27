@@ -10,7 +10,7 @@
  * or modified.
  */
 
-const { GraphCalendarEvent } = ChromeUtils.importESModule(
+const { GraphCalendarBody, GraphCalendarEvent } = ChromeUtils.importESModule(
   "resource://testing-common/mailnews/GraphTypes.sys.mjs"
 );
 const { CalDateTime } = ChromeUtils.importESModule("resource:///modules/CalDateTime.sys.mjs");
@@ -88,10 +88,8 @@ add_task(async function testSyncDetails() {
         { dateTime: "2039-01-15T09:00:00", timeZone: "UTC" },
         { dateTime: "2039-01-15T10:00:00", timeZone: "UTC" },
         [],
-        {
-          location: "Room 1",
-          body: { contentType: "html", content: "<p>Agenda: <b>budget</b></p>" },
-        }
+        new GraphCalendarBody("<p>Agenda: <b>budget</b></p>", "html"),
+        { location: "Room 1" }
       )
     );
     graphServer.addCalendarEvent(
@@ -102,7 +100,8 @@ add_task(async function testSyncDetails() {
         { dateTime: "2039-01-16T00:00:00.0000000", timeZone: TIME_ZONE },
         { dateTime: "2039-01-18T00:00:00.0000000", timeZone: TIME_ZONE },
         [],
-        { body: { contentType: "text", content: "Office closed" }, isAllDay: true }
+        new GraphCalendarBody("Office closed", "text"),
+        { isAllDay: true }
       )
     );
 

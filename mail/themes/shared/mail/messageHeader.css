@@ -49,7 +49,7 @@
 
 #messagepanebox {
   color: var(--color-text-base);
-  background-color: var(--layout-background-1);
+  background-color: var(--color-surface-base);
   min-inline-size: 0;
 }
 
@@ -112,14 +112,6 @@
 
   .message-header-wrap > & {
     min-block-size: var(--message-header-button-height);
-  }
-}
-
-#mail-notification-top {
-  border-block-end: 1px solid var(--sidebar-border);
-
-  & > .notificationbox-stack[notificationside="top"] {
-    background-color: var(--layout-background-1);
   }
 }
 
@@ -261,6 +253,7 @@ mail-tagfield[collapsed] {
   align-self: normal;
   display: flex;
   flex-direction: column;
+  gap: 3px;
   justify-content: space-between;
 }
 
@@ -510,6 +503,14 @@ button.email-action-button {
     /* By design, attachmentView should not take up more than 1/4 of the message
        pane space. */
     max-block-size: min(var(--preferred-height), 25%);
+  }
+}
+
+#attachmentShowMore {
+  align-self: center;
+
+  #attachmentView:not(.list-expanded) > & {
+    display: none;
   }
 }
 
@@ -1005,6 +1006,10 @@ button.email-action-flagged {
 .in-conversation {
   & #expandedsubjectRow {
     display: none;
+  }
+
+  & #expandedButtonsBox {
+    flex: 1 1 auto;
   }
 }
 

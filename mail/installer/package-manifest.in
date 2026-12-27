@@ -106,10 +106,8 @@
 @BINPATH@/@MOZ_CHILD_PROCESS_NAME@.app/
 @BINPATH@/@MOZ_EME_PROCESS_NAME@.app/
 @BINPATH@/@MOZ_GPU_PROCESS_NAME@.app/
-#ifdef NIGHTLY_BUILD
 #ifndef MOZ_NO_SMART_CARDS
 @BINPATH@/@MOZ_PKCS11_PROCESS_NAME@.app/
-#endif
 #endif
 #endif
 #ifdef XP_WIN
@@ -411,7 +409,6 @@
 #endif
 @RESPATH@/res/fonts/*
 @RESPATH@/res/dtd/*
-@RESPATH@/res/language.properties
 @RESPATH@/res/locale/layout/HtmlForm.properties
 @RESPATH@/res/locale/layout/MediaDocument.properties
 @RESPATH@/res/locale/layout/xmlparser.properties

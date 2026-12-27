@@ -32,6 +32,9 @@ class AddressBookOptionSelect extends AccountHubStep {
     this.ready = this.l10n.translateFragment(this);
 
     this.showBrandingHeader();
+
+    // The option to add a Graph address book manually (#newGraphAddressBook)
+    // stays hidden: they are found with the existing accounts instead.
   }
 
   /**

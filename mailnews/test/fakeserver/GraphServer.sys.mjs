@@ -11,6 +11,8 @@ import {
 
 import {
   EmailAddress,
+  GraphCalendarAttendee,
+  GraphCalendarBody,
   GraphCalendarEvent,
   GraphMessage,
   HttpResponseData,
@@ -49,6 +51,21 @@ export class GraphServer extends MockServer {
    * @type {?string}
    */
   lastAuthorizationValue = null;
+
+  /**
+   * Number of upcoming requests to reject with 429 Too Many Requests.
+   *
+   * @type {number}
+   */
+  throttledResponses = 0;
+
+  /**
+   * The value, in seconds, of the `Retry-After` header to include in throttled
+   * responses. If null, the header is omitted.
+   *
+   * @type {?number}
+   */
+  retryAfter = null;
 
   /**
    * The mock HTTP server to use to handle Graph requests.
@@ -546,6 +563,16 @@ export class GraphServer extends MockServer {
       }
     }
 
+    if (this.throttledResponses > 0) {
+      this.throttledResponses -= 1;
+      response.setStatusLine("1.1", 429, "Too Many Requests");
+      response.setHeader("Cache-Control", "no-store");
+      if (this.retryAfter !== null) {
+        response.setHeader("Retry-After", String(this.retryAfter));
+      }
+      return;
+    }
+
     if (!request.path.startsWith("/v1.0")) {
       // Make sure all of the endpoints always include the version string. This
       // is to mimic what M365 does and catch nonconformance in testing.
@@ -802,10 +829,7 @@ export class GraphServer extends MockServer {
       case "POST":
         if ((pathMatch = /\/calendars\/([0-9a-zA-Z=]+)/.exec(operationPath))) {
           const calendarId = pathMatch[1];
-          responseJsonObject = this.#createCalendarEvent(
-            calendarId,
-            requestBody
-          );
+          return this.#createCalendarEvent(calendarId, requestBody);
         } else if (operationPath === "/messages") {
           responseJsonObject = this.#createMessage(requestBody);
         } else if (
@@ -1073,11 +1097,12 @@ export class GraphServer extends MockServer {
 
     this.#createdMessagesById.set(newItemId, message);
 
-    // Note: returning only the ID should be fine for now because that's the
-    // only bit of the message we actually use, but in the future we'll probably
-    // want to expand this response with more fields.
+    // Note: returning only the ID and parent ID should be fine for now because
+    // they're the only bits of the message we actually use, but in the future
+    // we'll probably want to expand this response with more fields.
     return {
       id: newItemId,
+      parentFolderId: draftFolder.id,
     };
   }
 
@@ -1348,6 +1373,13 @@ export class GraphServer extends MockServer {
       // updates, they all appear the same in delta responses.
       if (kind == "create" || kind == "update" || kind == "readflag") {
         const itemData = itemToJSON(parentId, id);
+        if (
+          odataType == "message" &&
+          params.has("$select") &&
+          !params.get("$select").split(",").includes("hasAttachments")
+        ) {
+          delete itemData.hasAttachments;
+        }
         this.#appendExpandedSingleValueExtendedProperties(
           itemData,
           id,
@@ -1533,6 +1565,17 @@ export class GraphServer extends MockServer {
   #createCalendarEvent(calendarId, requestBody) {
     const parsedReq = JSON.parse(requestBody);
 
+    // The graph documentation states that for all-day/multi-day events, the
+    // start and end time must be set to midnight in the same time zone.
+    if (
+      parsedReq.isAllDay &&
+      (!isMidnightDate(parsedReq.start.dateTime) ||
+        !isMidnightDate(parsedReq.end.dateTime) ||
+        parsedReq.start.timeZone != parsedReq.end.timeZone)
+    ) {
+      return new HttpResponseData(400, "Bad Request", "");
+    }
+
     const newEvent = new GraphCalendarEvent(
       `create-event-${this.#nextCreatedEventIndex++}`,
       parsedReq.subject,
@@ -1541,17 +1584,28 @@ export class GraphServer extends MockServer {
         timeZone: parsedReq.start.timeZone,
       },
       { dateTime: parsedReq.end.dateTime, timeZone: parsedReq.end.timeZone },
-      [],
+      (parsedReq.attendees ?? []).map(
+        a =>
+          new GraphCalendarAttendee(
+            new EmailAddress(a.emailAddress.name, a.emailAddress.address),
+            "none",
+            a.type
+          )
+      ),
+      new GraphCalendarBody(parsedReq.body.content, parsedReq.body.contentType),
       {
         location: parsedReq.location?.displayName ?? "",
-        body: parsedReq.body ?? undefined,
         isAllDay: parsedReq.isAllDay ?? false,
       }
     );
 
     this.addCalendarEvent(calendarId, newEvent);
 
-    return newEvent.toJSON();
+    return new HttpResponseData(
+      201,
+      "Created",
+      JSON.stringify(newEvent.toJSON())
+    );
   }
 
   /**
@@ -1573,9 +1627,14 @@ export class GraphServer extends MockServer {
       parsedReq.start ?? existing.startDateTime,
       parsedReq.end ?? existing.endDateTime,
       existing.attendees,
+      parsedReq.body
+        ? new GraphCalendarBody(
+            parsedReq.body.content,
+            parsedReq.body.contentType
+          )
+        : existing.body,
       {
         location: parsedReq.location?.displayName ?? existing.location,
-        body: parsedReq.body ?? existing.body,
         isAllDay: parsedReq.isAllDay ?? existing.isAllDay,
         type: existing.type,
         recurrence: existing.recurrence,
@@ -1705,6 +1764,7 @@ export class GraphServer extends MockServer {
         .toMessageString()
         .slice(0, 10),
       isRead: item.syntheticMessage.metaState.read,
+      hasAttachments: item.syntheticMessage.metaState.hasAttachments,
       flag: {
         flagStatus:
           item.syntheticMessage.metaState.graphFlagStatus ??
@@ -1748,4 +1808,15 @@ function syntheticRecipientsToGraph(recipients) {
     const recipient = new EmailAddress(recipientArray[0], recipientArray[1]);
     return { emailAddress: recipient.toJSON() };
   });
+}
+
+/**
+ * Return true if, and only if a string represents a date, or midnight of a day
+ * without a time zone.
+ *
+ * @param {string} s
+ * @returns {boolean}
+ */
+function isMidnightDate(s) {
+  return /^\d{4}-\d{2}-\d{2}(T00:00:00(\.0+)?)?$/.test(s);
 }

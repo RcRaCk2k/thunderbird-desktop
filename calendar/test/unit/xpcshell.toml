@@ -66,6 +66,9 @@ tags = ["import"]
 ["test_caldav_offline_modify_playback.js"]
 tags = ["caldav"]
 
+["test_caldav_prototypeKeys.js"]
+tags = ["caldav"]
+
 ["test_caldav_requests.js"]
 tags = ["caldav", "oauth"]
 
@@ -131,6 +134,8 @@ tags = ["caldav"]
 
 ["test_itip_message_sender.js"]
 
+["test_itip_prototypeKeys.js"]
+
 ["test_itip_refresh.js"]
 
 ["test_itip_target_calendar.js"]
@@ -140,6 +145,10 @@ tags = ["caldav"]
 ["test_l10n_utils.js"]
 
 ["test_lenient_parsing.js"]
+
+["test_memory_deleteCalendar.js"]
+
+["test_memory_prototypeKeys.js"]
 
 ["test_multiple_usernames.js"]
 tags = ["caldav"]
@@ -158,6 +167,8 @@ tags = ["caldav"]
 
 ["test_storage_connection.js"]
 tags = ["caldav"]
+
+["test_storage_foreign_timezone.js"]
 
 ["test_storage_get_items.js"]
 

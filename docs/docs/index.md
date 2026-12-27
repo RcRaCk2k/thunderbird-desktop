@@ -84,6 +84,40 @@ without link), or you get either a `WARNING: unknown document` or
 `WARNING: 'myst' cross-reference target not found` warning when building the
 documentation.
 
+### Embedding JSDoc
+
+Information documented in JavaScript as [JSDoc](https://jsdoc.app/) can be shown
+on documentation pages. This is through
+[sphinx-js](https://github.com/pyodide/sphinx-js), which adds a few macros:
+`{js:autofunction}`, `{js:autoclass}`, and more. To invoke the macros, start a
+code block and put the macro on the same line right after the start. After the
+macro, you usually need to specify the name of the JSDoc thing you want to
+render the documentation for. Some of the macros also allow selecting which
+parts you want to have rendered.
+
+Example:
+``````md
+```{js:autoclass} ReduxTestUtils
+:members:
+```
+``````
+
+### Linking to Searchfox
+
+Searchfox links can be generated through usage of the `{searchfox}` macro:
+
+```md
+{searchfox}`docs/docs/index.md`
+```
+
+Result: {searchfox}`docs/docs/index.md`
+
+You can also expand the link beyond the path:
+
+```md
+{searchfox}`Some text with the path <docs/docs/index.md> in it.`
+```
+
 ## Building the docs
 
 To build the docs locally, run `../mach tb-doc`. It will build the docs and then

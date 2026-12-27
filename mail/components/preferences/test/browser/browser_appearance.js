@@ -58,6 +58,41 @@ add_setup(async () => {
   });
 });
 
+add_task(async function test_findThemesButtonOpensThemes() {
+  const button = prefsDocument.getElementById("findAndManageThemesButton");
+  Assert.ok(button, "Appearance should have a Find and manage themes button");
+  button.scrollIntoView({ block: "center", behavior: "instant" });
+  Assert.ok(
+    BrowserTestUtils.isVisible(button),
+    "The Find and manage themes button should be visible"
+  );
+
+  // Set Extensions as the last category so the test fails if the button
+  // opens the Add-ons Manager without requesting Themes.
+  await using _prefs = await SpecialPowers.prefEnv({
+    set: [["extensions.ui.lastCategory", "addons://list/extension"]],
+  });
+
+  const tabOpened = BrowserTestUtils.waitForEvent(window, "TabOpen");
+  EventUtils.synthesizeMouseAtCenter(button, {}, prefsWindow);
+  const addonsTab = (await tabOpened).detail.tabInfo;
+
+  try {
+    const { browser } = addonsTab;
+    await BrowserTestUtils.browserLoaded(browser, false, "about:addons");
+    await browser.contentWindow.promiseInitialized;
+
+    const categories = browser.contentDocument.querySelector("categories-box");
+    Assert.equal(
+      categories.currentViewId,
+      "addons://list/theme",
+      "The Add-ons Manager should open to Themes"
+    );
+  } finally {
+    tabmail.closeTab(addonsTab);
+  }
+});
+
 /**
  *
  * @param {XULElement} menu - The menuitem to click.
@@ -595,6 +630,66 @@ add_task(async function test_layoutCheckboxes() {
       pref: "mail.tabs.autoHide",
     }
   );
+});
 
-  ({ prefsWindow, prefsDocument } = await openNewPrefsTab("paneAppearance"));
+add_task(async function test_scrollingCheckboxes() {
+  await closePrefsTab();
+
+  await testCheckboxes(
+    "paneAppearance",
+    "scrollingGroup",
+    {
+      checkboxID: "useAutoScroll",
+      pref: "general.autoScroll",
+    },
+    {
+      checkboxID: "useSmoothScrolling",
+      pref: "general.smoothScroll",
+    }
+  );
+});
+
+add_task(async function test_alwaysShowScrollbarsCheckbox() {
+  await closePrefsTab();
+  await testCheckboxes("paneAppearance", "scrollingGroup", {
+    checkboxID: "useOverlayScrollbars",
+    pref: "widget.gtk.overlay-scrollbars.enabled",
+    prefValues: [true, false],
+  });
+}).skip(!AppConstants.MOZ_WIDGET_GTK);
+
+add_task(async function test_graphicsAccelerationCheckbox() {
+  await closePrefsTab();
+
+  await SpecialPowers.pushPrefEnv({
+    set: [["preferences.force-disable.check.once.policy", true]],
+  });
+
+  try {
+    await testCheckboxes("paneAppearance", "performanceAndMotionGroup", {
+      checkboxID: "allowHWAccel",
+      pref: "layers.acceleration.disabled",
+      prefValues: [true, false],
+    });
+  } finally {
+    await SpecialPowers.popPrefEnv();
+  }
+});
+
+add_task(async function test_darkModeCheckboxes() {
+  // Checkbox test wants no open prefs tab.
+  await closePrefsTab();
+
+  await testCheckboxes(
+    "paneAppearance",
+    "darkModeGroup",
+    {
+      checkboxID: "darkReader",
+      pref: "mail.dark-reader.enabled",
+    },
+    {
+      checkboxID: "darkReaderToggle",
+      pref: "mail.dark-reader.show-toggle",
+    }
+  );
 });

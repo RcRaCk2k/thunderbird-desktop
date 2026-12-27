@@ -1095,16 +1095,9 @@ impl Limits {
 
 /// Represents the sets of additional limits on an adapter,
 /// which take place when running on downlevel backends.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct DownlevelLimits {}
-
-#[allow(clippy::derivable_impls)]
-impl Default for DownlevelLimits {
-    fn default() -> Self {
-        DownlevelLimits {}
-    }
-}
 
 /// Lists various ways the underlying platform does not conform to the WebGPU standard.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -1277,12 +1270,6 @@ bitflags::bitflags! {
         /// - GL ES / WebGL
         const NONBLOCKING_QUERY_RESOLVE = 1 << 22;
 
-        /// Allows shaders to use `quantizeToF16`, `pack2x16float`, and `unpack2x16float`, which
-        /// operate on `f16`-precision values stored in `f32`s.
-        ///
-        /// Not supported by Vulkan on Mesa when [`Features::SHADER_F16`] is absent.
-        const SHADER_F16_IN_F32 = 1 << 23;
-
         /// Supports features introduced in MSL 2.1.
         const MSL2_1 = 1 << 24;
 
@@ -1298,6 +1285,37 @@ bitflags::bitflags! {
         /// GLSL ES has no `noperspective` qualifier, so the GLES backend only supports this
         /// on desktop OpenGL, not on GLES/WebGL2.
         const LINEAR_INTERPOLATION = 1 << 26;
+
+        /// Texture views used for bindings can have any `dimension` compatible with the texture.
+        ///
+        /// When this is not present:
+        /// - Texture views used for bindings must specify the same `dimension` as the
+        ///   `texture_binding_view_dimension` inferred/specified when creating the texture.
+        /// - If `texture_binding_view_dimension` is not specified, it will be inferred from the
+        ///   texture dimension and array layer count.
+        /// - `texture_binding_view_dimension` can only be `cube-array` if
+        ///   [`CUBE_ARRAY_TEXTURES`](Self::CUBE_ARRAY_TEXTURES) is supported, and the array
+        ///   layer count must then be a multiple of 6.
+        ///
+        /// See <https://gpuweb.github.io/gpuweb/#dom-gpudevice-createtexture>
+        const ARBITRARY_BINDING_VIEW_DIMENSIONS = 1 << 27;
+
+        /// Supports function arguments that are pointers to a struct member or
+        /// matrix/vector/array element rather than the entire value.
+        ///
+        /// Note that this only relaxes the memory view restriction and does not
+        /// allow pointer parameters in the `storage`, `uniform`, or `workgroup`
+        /// address spaces.
+        ///
+        /// Supported by:
+        /// - DX12
+        /// - Metal
+        /// - GLES / WebGL
+        ///
+        /// Not supported by:
+        /// - Vulkan
+        const UNRESTRICTED_POINTER_PARAMETERS = 1 << 28;
+        // Free flag slot at 1 << 23
     }
 }
 
@@ -1311,17 +1329,22 @@ impl DownlevelFlags {
     ///   correspond to a WebGPU canvas, and most users of `wgpu` desiring
     ///   strict WebGPU compliance implement canvas view formats by means
     ///   other than [`Surface`].
+    /// - [`Self::UNRESTRICTED_POINTER_PARAMETERS`], because the WGSL
+    ///   `unrestricted_pointer_parameters` language extension is optional and
+    ///   not required for WebGPU compliance.
     ///
     #[doc = link_to_wgpu_item!(struct Surface)]
     #[must_use]
     pub const fn compliant() -> Self {
         // We use manual bit twiddling to make this a const fn as `Sub` and `.remove` aren't const
 
-        // WebGPU doesn't actually require aniso
-        // or surface view formats, which only apply to `wgpu::Surface`
+        // WebGPU doesn't actually require aniso, surface view formats (which only apply to
+        // `wgpu::Surface`), or unrestricted pointer parameters.
         Self::from_bits_truncate(
             Self::all().bits()
-                & !(Self::ANISOTROPIC_FILTERING.bits() | Self::SURFACE_VIEW_FORMATS.bits()),
+                & !(Self::ANISOTROPIC_FILTERING.bits()
+                    | Self::SURFACE_VIEW_FORMATS.bits()
+                    | Self::UNRESTRICTED_POINTER_PARAMETERS.bits()),
         )
     }
 }

@@ -18,7 +18,7 @@ ChromeUtils.defineESModuleGetters(lazy, {
 });
 
 const log = console.createInstance({
-  prefix: "graph.contacts",
+  logModule: "graph.contacts",
   maxLogLevel: "Warn",
   maxLogLevelPref: "graph.contacts.loglevel",
 });
