@@ -200,7 +200,8 @@ export async function saveCalendarEventEdit({
             (section == "categories" &&
               !haveCategoriesChanged(draft, baseline)) ||
             (section == "availability" &&
-              draft.availability === baseline.availability)
+              draft.availability === baseline.availability) ||
+            (section == "privacy" && draft.privacy === baseline.privacy)
           ) {
             continue;
           }
@@ -210,6 +211,15 @@ export async function saveCalendarEventEdit({
             draft.enabledRows?.video === baseline.enabledRows?.video &&
             (draft.enabledRows?.video === false ||
               draft.videoUrl === baseline.videoUrl)
+          ) {
+            continue;
+          }
+
+          if (
+            section == "location" &&
+            draft.enabledRows?.location === baseline.enabledRows?.location &&
+            (draft.enabledRows?.location === false ||
+              draft.location === baseline.location)
           ) {
             continue;
           }

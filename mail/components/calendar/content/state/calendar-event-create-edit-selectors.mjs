@@ -9,7 +9,12 @@ import {
   selectCalendarEventDraftState,
 } from "./calendarEventDraftSlice.mjs";
 import { selectCalendarEventCreateEditSession } from "./calendarEventCreateEditSessionSlice.mjs";
-import { selectCalendarSelection } from "./calendarEventCalendarSlice.mjs";
+import {
+  selectCalendarChoices,
+  selectCalendarSelection,
+} from "./calendarEventCalendarSlice.mjs";
+import { selectCalendarEventSourceSession } from "./calendar-event-source-state.mjs";
+import { descriptionToPlainText } from "../calendar-event-description-format.mjs";
 import { selectCategoryOptions } from "./calendarEventCategorySlice.mjs";
 
 const EMPTY_ATTENDEES = Object.freeze([]);
@@ -39,9 +44,30 @@ const EMPTY_ATTENDEES = Object.freeze([]);
  * Data for the title field.
  *
  * @typedef {object} CalendarEventTitleViewModel
+ * @property {string} labelId - The Fluent ID for the title input.
  * @property {string} value - The title, or an empty string when absent.
- * @property {?CalendarEventDraftSectionValidity} validity - The validation
- *   result, or null when absent.
+ * @property {boolean} isInvalid - Whether the current title failed validation.
+ * @property {?string} messageId - The Fluent ID for the error, or null.
+ */
+
+/**
+ * Values for the Save button and status.
+ *
+ * @typedef {object} CalendarEventSaveViewModel
+ * @property {boolean} isSaving - Whether a Save is pending.
+ * @property {boolean} isSaveDisabled - Whether the Save button is disabled.
+ * @property {boolean} isCalendarInvalid - Whether the status describes a
+ *   calendar error.
+ * @property {?string} statusMessageId - The Fluent ID for the Save or Delete
+ *   status, or null when the status should be empty.
+ */
+
+/**
+ * Identifies the draft and Save request that finished.
+ *
+ * @typedef {object} CalendarEventCompletedSave
+ * @property {string} requestId - The successful Save request.
+ * @property {?CalendarEventDraft} baseline - The starting values of its draft.
  */
 
 /**
@@ -105,8 +131,8 @@ const EMPTY_ATTENDEES = Object.freeze([]);
 /**
  * Counts for the Guests row.
  *
- * @typedef {object} CalendarEventGuestsViewModel
- * @property {number} invited - Total guests, including the organizer.
+ * @typedef {object} CalendarEventAttendeesViewModel
+ * @property {number} invited - Total attendees, including the organizer.
  * @property {number} attending - Attendees with an ACCEPTED response.
  * @property {number} notAttending - Attendees with a DECLINED response.
  * @property {number} maybe - Attendees with a TENTATIVE response.
@@ -136,6 +162,26 @@ export const selectCurrentOperation = createSelector(
 );
 
 /**
+ * Returns whether the dialog can close now.
+ *
+ * @type {CalendarEventCreateEditSelector<boolean>}
+ */
+export const selectCanCloseDialog = createSelector(
+  [selectCurrentOperation],
+  operation => operation?.status != "pending"
+);
+
+/**
+ * Returns whether a pending edit prevents changing the route.
+ *
+ * @type {CalendarEventCreateEditSelector<boolean>}
+ */
+export const selectIsEditRouteLocked = createSelector(
+  [selectDialogMode, selectCanCloseDialog],
+  (mode, canClose) => mode == "edit" && !canClose
+);
+
+/**
  * Returns editable values, or null before a draft exists.
  *
  * @type {CalendarEventCreateEditSelector<?CalendarEventDraft>}
@@ -146,6 +192,28 @@ export const selectCurrentDraft = createSelector(
 );
 
 /**
+ * Returns whether the dialog can show the More button.
+ *
+ * @type {CalendarEventCreateEditSelector<boolean>}
+ */
+export const selectShowEventMenu = createSelector(
+  [selectDialogMode, selectCurrentDraft],
+  (mode, draft) => mode == "edit" && draft !== null
+);
+
+/**
+ * Returns the source identity for Delete, or null if Delete is unavailable or
+ * an operation is pending.
+ *
+ * @type {CalendarEventCreateEditSelector<?CalendarEventSourceIdentity>}
+ */
+export const selectEventToDelete = createSelector(
+  [selectShowEventMenu, selectCalendarEventSourceSession, selectCanCloseDialog],
+  (showMenu, source, canClose) =>
+    (showMenu && canClose && source?.identity) || null
+);
+
+/**
  * Returns the Description document, or null before the route has a draft.
  *
  * @type {CalendarEventCreateEditSelector<?string>}
@@ -153,6 +221,26 @@ export const selectCurrentDraft = createSelector(
 export const selectDescriptionDocument = createSelector(
   [selectCurrentDraft],
   draft => (draft ? (draft.description ?? "") : null)
+);
+
+/**
+ * Returns the text, slot, and label for the Description preview.
+ *
+ * @type {CalendarEventCreateEditSelector<{text: string, slot: string, labelId: string}>}
+ */
+export const selectDescriptionPreview = createSelector(
+  [selectDescriptionDocument],
+  description => {
+    const text = description ? descriptionToPlainText(description).trim() : "";
+
+    return {
+      text,
+      slot: text ? "content" : "",
+      labelId: text
+        ? "calendar-dialog-description-label"
+        : "calendar-event-add-description",
+    };
+  }
 );
 
 /**
@@ -197,15 +285,24 @@ export const selectCanSave = createSelector(
 );
 
 /**
- * Returns the title and validation result for the title field.
+ * Returns the title, its label, and its validation message.
  *
  * @type {CalendarEventCreateEditSelector<CalendarEventTitleViewModel>}
  */
 export const selectTitleViewModel = createSelector(
-  [selectCurrentDraft, selectCalendarEventDraftState],
-  (draft, draftState) => ({
-    validity: draftState?.validation.title ?? null,
-    value: draft?.title ?? "",
+  [
+    (state, key) => selectCurrentDraft(state, key)?.title ?? "",
+    (state, key) => selectCalendarEventDraftState(state, key)?.validation.title,
+    selectDialogMode,
+  ],
+  (value, validity, mode) => ({
+    value,
+    labelId:
+      mode == "edit"
+        ? "calendar-event-title-input-untitled"
+        : "calendar-event-title-input-new",
+    isInvalid: validity?.valid === false,
+    messageId: validity?.messageId ?? null,
   })
 );
 
@@ -218,6 +315,25 @@ export const selectCalendarId = createSelector(
   [selectCurrentDraft],
   draft => draft?.calendarId ?? null
 );
+
+/**
+ * Returns the calendar to use for the new event.
+ * If there are no allowed choices, keeps the window default for display.
+ *
+ * @param {object} state - The Redux state.
+ * @param {string} sessionKey - The fixed dialog key.
+ * @param {?CalendarEventCalendarData} defaultCalendar - The window default.
+ * @returns {?CalendarEventCalendarData} The chosen calendar, or null.
+ */
+export function selectCreateCalendar(state, sessionKey, defaultCalendar) {
+  const calendars = selectCalendarChoices(state, sessionKey);
+
+  return (
+    calendars.find(calendar => calendar.id == defaultCalendar?.id) ??
+    calendars[0] ??
+    defaultCalendar
+  );
+}
 
 /**
  * Returns the request number for the calendar choices.
@@ -238,6 +354,16 @@ export const selectCalendarGeneration = createSelector(
 export const selectCalendarValidity = createSelector(
   [selectCalendarEventDraftState],
   draft => draft?.validation.calendar ?? null
+);
+
+/**
+ * Returns whether the selected calendar failed validation.
+ *
+ * @type {CalendarEventCreateEditSelector<boolean>}
+ */
+export const selectIsCalendarInvalid = createSelector(
+  [selectCalendarValidity],
+  validity => validity?.valid === false
 );
 
 /**
@@ -438,22 +564,127 @@ export const selectAvailability = createSelector(
 );
 
 /**
+ * Returns the privacy value without initializing a missing draft field.
+ *
+ * @type {CalendarEventCreateEditSelector<?string>}
+ */
+export const selectPrivacy = createSelector(
+  [selectCurrentDraft],
+  draft => draft?.privacy ?? null
+);
+
+/**
  * Returns the starting values that identify the current draft lifetime.
  * Ordinary field edits preserve this object; resetting the draft replaces it.
  *
  * @type {CalendarEventCreateEditSelector<?CalendarEventDraft>}
  */
-const selectAvailabilityBaseline = createSelector(
+const selectDraftBaseline = createSelector(
   [selectCalendarEventDraftState],
   draft => draft?.baseline ?? null
 );
 
 /**
- * Returns whether availability input is unavailable during loading or Save.
+ * Returns the Save button state and the status message ID for Save or Delete.
+ * Create Save can retry field validation while Edit Save uses stored results.
+ * Keep Save disabled after success until the dialog closes.
+ *
+ * @type {function(object, string, boolean): CalendarEventSaveViewModel}
+ */
+export const selectSaveViewModel = createSelector(
+  [
+    selectDialogMode,
+    selectCurrentOperation,
+    (state, key) => selectCurrentDraft(state, key) !== null,
+    selectCanSave,
+    selectIsCalendarInvalid,
+    (_state, _key, isEditReady) => isEditReady,
+  ],
+  (mode, operation, hasDraft, canSave, hasInvalidCalendar, isEditReady) => {
+    const isSaving = operation?.status == "pending";
+    const canEnableSave = mode == "create" ? hasDraft : isEditReady && canSave;
+    const errorCode = operation?.error?.code;
+    const isCalendarInvalid =
+      errorCode == "event-validation-failed" && hasInvalidCalendar;
+    let statusMessageId = null;
+
+    if (isSaving) {
+      statusMessageId =
+        operation.kind == "delete"
+          ? "calendar-event-deleting"
+          : "calendar-event-saving";
+    } else if (errorCode == "event-save-failed") {
+      statusMessageId = "calendar-event-save-failed";
+    } else if (errorCode == "event-delete-failed") {
+      statusMessageId = "calendar-event-delete-failed";
+    } else if (errorCode == "event-delete-unavailable") {
+      statusMessageId = "calendar-event-delete-unavailable";
+    } else if (isCalendarInvalid) {
+      statusMessageId = "calendar-event-calendar-unavailable";
+    }
+
+    return {
+      isSaving,
+      isSaveDisabled:
+        !canEnableSave || isSaving || operation?.status == "success",
+      isCalendarInvalid,
+      statusMessageId,
+    };
+  }
+);
+
+/**
+ * Returns the request and draft that completed Save, or null.
+ *
+ * @type {CalendarEventCreateEditSelector<?CalendarEventCompletedSave>}
+ */
+export const selectCompletedSave = createSelector(
+  [selectCurrentOperation, selectDraftBaseline],
+  (operation, baseline) => {
+    if (operation?.kind != "save" || operation.status != "success") {
+      return null;
+    }
+
+    return { requestId: operation.requestId, baseline };
+  }
+);
+
+/**
+ * Returns whether a newly completed Save still owns the current draft.
+ * A draft reset can leave the completed request in the store. It must not
+ * trigger another close for that request.
+ *
+ * @param {object} state - The Redux state.
+ * @param {string} sessionKey - The fixed dialog key.
+ * @param {CalendarEventCompletedSave|null} [completedSave] - The observed completion.
+ * @param {CalendarEventCompletedSave|null} [previousSave] - The previous completion.
+ * @returns {boolean} Whether to close the dialog.
+ */
+export function selectCanCloseAfterSave(
+  state,
+  sessionKey,
+  completedSave,
+  previousSave
+) {
+  if (!completedSave || previousSave?.requestId === completedSave.requestId) {
+    return false;
+  }
+
+  const currentSave = selectCompletedSave(state, sessionKey);
+
+  return (
+    currentSave !== null &&
+    currentSave.requestId === completedSave.requestId &&
+    currentSave.baseline === completedSave.baseline
+  );
+}
+
+/**
+ * Returns whether an input is unavailable during loading or Save.
  *
  * @type {CalendarEventCreateEditSelector<boolean>}
  */
-const selectAvailabilityDisabled = createSelector(
+const selectInputDisabled = createSelector(
   [selectCurrentDraft, selectCurrentOperation],
   (draft, operation) =>
     !draft || operation?.status == "pending" || operation?.status == "success"
@@ -468,7 +699,20 @@ const selectAvailabilityDisabled = createSelector(
  * }>}
  */
 export const selectAvailabilityControl = createSelector(
-  [selectAvailability, selectAvailabilityBaseline, selectAvailabilityDisabled],
+  [selectAvailability, selectDraftBaseline, selectInputDisabled],
+  (value, baseline, disabled) => ({ value, baseline, disabled })
+);
+
+/**
+ * Returns values for the privacy control, the draft baseline, and the disabled
+ * state of the select.
+ *
+ * @type {CalendarEventCreateEditSelector<{
+ *   value: ?string, baseline: ?CalendarEventDraft, disabled: boolean
+ * }>}
+ */
+export const selectPrivacyControl = createSelector(
+  [selectPrivacy, selectDraftBaseline, selectInputDisabled],
   (value, baseline, disabled) => ({ value, baseline, disabled })
 );
 
@@ -540,6 +784,16 @@ export const selectCategoryViewModel = createSelector(
 );
 
 /**
+ * Returns the saved attachment count, or zero when there is no loaded event.
+ *
+ * @type {CalendarEventCreateEditSelector<number>}
+ */
+export const selectAttachmentCount = createSelector(
+  [selectCalendarEventSourceSession],
+  session => session?.snapshot?.event.attachmentCount ?? 0
+);
+
+/**
  * Returns whether the Video row is on in the draft. Returns false when the
  * draft or the flag is absent.
  *
@@ -573,13 +827,46 @@ export const selectVideoDisabled = createSelector(
 );
 
 /**
+ * Returns whether the Location row is on in the draft. Returns false when the
+ * draft or the flag is absent.
+ *
+ * @type {CalendarEventCreateEditSelector<boolean>}
+ */
+export const selectLocationEnabled = createSelector(
+  [selectCurrentDraft],
+  draft => draft?.enabledRows?.location === true
+);
+
+/**
+ * Returns the location text in the draft. Returns an empty string when the
+ * draft or the text is absent.
+ *
+ * @type {CalendarEventCreateEditSelector<string>}
+ */
+export const selectLocationText = createSelector(
+  [selectCurrentDraft],
+  draft => draft?.location ?? ""
+);
+
+/**
+ * Returns whether the Location controls are unavailable. They are unavailable
+ * without a draft and while Save is pending.
+ *
+ * @type {CalendarEventCreateEditSelector<boolean>}
+ */
+export const selectLocationControlsDisabled = createSelector(
+  [selectCurrentDraft, selectCurrentOperation],
+  (draft, operation) => !draft || operation?.status == "pending"
+);
+
+/**
  * Returns the invited count and four response counts. Counts attendees with
  * other responses and an organizer outside the attendee list in the
  * invited total only.
  *
- * @type {CalendarEventCreateEditSelector<CalendarEventGuestsViewModel>}
+ * @type {CalendarEventCreateEditSelector<CalendarEventAttendeesViewModel>}
  */
-export const selectGuestsViewModel = createSelector(
+export const selectAttendeesViewModel = createSelector(
   [
     (state, sessionKey) =>
       selectCurrentDraft(state, sessionKey)?.attendees ?? EMPTY_ATTENDEES,

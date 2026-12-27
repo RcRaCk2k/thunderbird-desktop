@@ -68,7 +68,6 @@ class morkStore : public morkObject, public nsIMdbStore {
  public:  // state is public because the entire Mork system is private
   NS_DECL_ISUPPORTS_INHERITED
 
-  morkEnv* mPort_Env;          // non-refcounted env which created port
   morkFactory* mPort_Factory;  // weak ref to suite factory
   nsIMdbHeap* mPort_Heap;      // heap in which this port allocs objects
 
@@ -76,29 +75,10 @@ class morkStore : public morkObject, public nsIMdbStore {
  public:                        // morkNode virtual methods
   void ClosePort(morkEnv* ev);  // called by CloseMorkNode();
 
- public:  // dynamic type identification
-  mork_bool IsPort() const {
-    return IsNode() && mNode_Derived == morkDerived_kPort;
-  }
   // } ===== end morkNode methods =====
 
- public:  // other port methods
-  // { ----- begin attribute methods -----
-  //  NS_IMETHOD IsFrozenMdbObject(nsIMdbEnv* ev, mdb_bool* outIsReadonly);
-  // same as nsIMdbPort::GetIsPortReadonly() when this object is inside a port.
-  // } ----- end attribute methods -----
-
-  // { ----- begin factory methods -----
-  //  NS_IMETHOD GetMdbFactory(nsIMdbEnv* ev, nsIMdbFactory** acqFactory);
-  // } ----- end factory methods -----
-
+ public:
   // { ----- begin ref counting for well-behaved cyclic graphs -----
-  NS_IMETHOD GetWeakRefCount(nsIMdbEnv* ev,  // weak refs
-                             mdb_count* outCount) override;
-  NS_IMETHOD GetStrongRefCount(nsIMdbEnv* ev,  // strong refs
-                               mdb_count* outCount) override;
-
-  NS_IMETHOD AddWeakRef(nsIMdbEnv* ev) override;
 #ifndef _MSC_VER
   // The first declaration of AddStrongRef is to suppress
   // -Werror,-Woverloaded-virtual.
@@ -113,78 +93,11 @@ class morkStore : public morkObject, public nsIMdbStore {
   NS_IMETHOD_(mork_uses) CutStrongRef(morkEnv* ev) override;
 #endif
   NS_IMETHOD CutStrongRef(nsIMdbEnv* ev) override;
-
-  NS_IMETHOD CloseMdbObject(
-      nsIMdbEnv* ev) override;  // called at strong refs zero
-  NS_IMETHOD IsOpenMdbObject(nsIMdbEnv* ev, mdb_bool* outOpen) override;
   // } ----- end ref counting -----
 
   // } ===== end nsIMdbObject methods =====
 
   // { ===== begin nsIMdbPort methods =====
-
-  // { ----- begin attribute methods -----
-  NS_IMETHOD GetIsPortReadonly(nsIMdbEnv* ev, mdb_bool* outBool) override;
-  NS_IMETHOD GetIsStore(nsIMdbEnv* ev, mdb_bool* outBool) override;
-  NS_IMETHOD GetIsStoreAndDirty(nsIMdbEnv* ev, mdb_bool* outBool) override;
-
-  NS_IMETHOD GetUsagePolicy(nsIMdbEnv* ev,
-                            mdbUsagePolicy* ioUsagePolicy) override;
-
-  NS_IMETHOD SetUsagePolicy(nsIMdbEnv* ev,
-                            const mdbUsagePolicy* inUsagePolicy) override;
-  // } ----- end attribute methods -----
-
-  // { ----- begin memory policy methods -----
-  NS_IMETHOD IdleMemoryPurge(  // do memory management already scheduled
-      nsIMdbEnv* ev,           // context
-      mdb_size* outEstimatedBytesFreed)
-      override;  // approximate bytes actually freed
-
-  NS_IMETHOD SessionMemoryPurge(     // request specific footprint decrease
-      nsIMdbEnv* ev,                 // context
-      mdb_size inDesiredBytesFreed,  // approximate number of bytes wanted
-      mdb_size* outEstimatedBytesFreed)
-      override;  // approximate bytes actually freed
-
-  NS_IMETHOD PanicMemoryPurge(  // desperately free all possible memory
-      nsIMdbEnv* ev,            // context
-      mdb_size* outEstimatedBytesFreed)
-      override;  // approximate bytes actually freed
-  // } ----- end memory policy methods -----
-
-  // { ----- begin filepath methods -----
-  NS_IMETHOD GetPortFilePath(
-      nsIMdbEnv* ev,                        // context
-      mdbYarn* outFilePath,                 // name of file holding port content
-      mdbYarn* outFormatVersion) override;  // file format description
-
-  NS_IMETHOD GetPortFile(
-      nsIMdbEnv* ev,                   // context
-      nsIMdbFile** acqFile) override;  // acquire file used by port or store
-  // } ----- end filepath methods -----
-
-  // { ----- begin export methods -----
-  NS_IMETHOD BestExportFormat(              // determine preferred export format
-      nsIMdbEnv* ev,                        // context
-      mdbYarn* outFormatVersion) override;  // file format description
-
-  NS_IMETHOD
-  CanExportToFormat(  // can export content in given specific format?
-      nsIMdbEnv* ev,  // context
-      const char* inFormatVersion,       // file format description
-      mdb_bool* outCanExport) override;  // whether ExportSource() might succeed
-
-  NS_IMETHOD ExportToFormat(  // export content in given specific format
-      nsIMdbEnv* ev,          // context
-      // const char* inFilePath, // the file to receive exported content
-      nsIMdbFile* ioFile,                // destination abstract file interface
-      const char* inFormatVersion,       // file format description
-      nsIMdbThumb** acqThumb) override;  // acquire thumb for incremental export
-  // Call nsIMdbThumb::DoMore() until done, or until the thumb is broken, and
-  // then the export will be finished.
-
-  // } ----- end export methods -----
 
   // { ----- begin token methods -----
   NS_IMETHOD TokenToString(  // return a string name for an integer token
@@ -201,29 +114,9 @@ class morkStore : public morkObject, public nsIMdbStore {
   // is a mutable store, then StringToToken() to create a new
   // association of inTokenName with a new integer token if possible.
   // But a readonly port will return zero for an unknown scope name.
-
-  NS_IMETHOD QueryToken(        // like StringToToken(), but without adding
-      nsIMdbEnv* ev,            // context
-      const char* inTokenName,  // Latin1 string to tokenize if possible
-      mdb_token* outToken) override;  // token for inTokenName inside this port
-
-  // QueryToken() will return a string token if one already exists,
-  // but unlike StringToToken(), will not assign a new token if not
-  // already in use.
-
   // } ----- end token methods -----
 
   // { ----- begin row methods -----
-  NS_IMETHOD HasRow(                  // contains a row with the specified oid?
-      nsIMdbEnv* ev,                  // context
-      const mdbOid* inOid,            // hypothetical row oid
-      mdb_bool* outHasRow) override;  // whether GetRow() might succeed
-
-  NS_IMETHOD GetRowRefCount(  // get number of tables that contain a row
-      nsIMdbEnv* ev,          // context
-      const mdbOid* inOid,    // hypothetical row oid
-      mdb_count* outRefCount) override;  // number of tables containing inRowKey
-
   NS_IMETHOD GetRow(                 // access one row with specific oid
       nsIMdbEnv* ev,                 // context
       const mdbOid* inOid,           // hypothetical row oid
@@ -272,23 +165,10 @@ class morkStore : public morkObject, public nsIMdbStore {
   // } ----- end row methods -----
 
   // { ----- begin table methods -----
-  NS_IMETHOD HasTable(      // supports a table with the specified oid?
-      nsIMdbEnv* ev,        // context
-      const mdbOid* inOid,  // hypothetical table oid
-      mdb_bool* outHasTable) override;  // whether GetTable() might succeed
-
   NS_IMETHOD GetTable(                   // access one table with specific oid
       nsIMdbEnv* ev,                     // context
       const mdbOid* inOid,               // hypothetical table oid
       nsIMdbTable** acqTable) override;  // acquire specific table (or null)
-
-  NS_IMETHOD HasTableKind(       // supports a table of the specified type?
-      nsIMdbEnv* ev,             // context
-      mdb_scope inRowScope,      // rid scope for row ids
-      mdb_kind inTableKind,      // the type of table to access
-      mdb_count* outTableCount,  // current number of such tables
-      mdb_bool* outSupportsTable)
-      override;  // whether GetTableKind() might succeed
 
   NS_IMETHOD GetTableKind(        // access one (random) table of specific type
       nsIMdbEnv* ev,              // context
@@ -392,29 +272,6 @@ class morkStore : public morkObject, public nsIMdbStore {
       nsIMdbTable** acqTable) override;    // acquire scoped collection of rows
   // } ----- end table methods -----
 
-  // { ----- begin row scope methods -----
-  NS_IMETHOD RowScopeHasAssignedIds(
-      nsIMdbEnv* ev,
-      mdb_scope inRowScope,         // row scope for row ids
-      mdb_bool* outCallerAssigned,  // nonzero if caller assigned specified
-      mdb_bool* outStoreAssigned)
-      override;  // nonzero if store db assigned specified
-
-  NS_IMETHOD SetCallerAssignedIds(
-      nsIMdbEnv* ev,
-      mdb_scope inRowScope,         // row scope for row ids
-      mdb_bool* outCallerAssigned,  // nonzero if caller assigned specified
-      mdb_bool* outStoreAssigned)
-      override;  // nonzero if store db assigned specified
-
-  NS_IMETHOD SetStoreAssignedIds(
-      nsIMdbEnv* ev,
-      mdb_scope inRowScope,         // row scope for row ids
-      mdb_bool* outCallerAssigned,  // nonzero if caller assigned specified
-      mdb_bool* outStoreAssigned)
-      override;  // nonzero if store db assigned specified
-  // } ----- end row scope methods -----
-
   // { ----- begin row methods -----
   NS_IMETHOD NewRowWithOid(nsIMdbEnv* ev,  // new row w/ caller assigned oid
                            const mdbOid* inOid,           // caller assigned oid
@@ -427,38 +284,6 @@ class morkStore : public morkObject, public nsIMdbStore {
   // store is closed in order to make this row persist across sessions.
 
   // } ----- end row methods -----
-
-  // { ----- begin import/export methods -----
-  NS_IMETHOD ImportContent(  // import content from port
-      nsIMdbEnv* ev,         // context
-      mdb_scope inRowScope,  // scope for rows (or zero for all?)
-      nsIMdbPort* ioPort,    // the port with content to add to store
-      nsIMdbThumb** acqThumb) override;  // acquire thumb for incremental import
-  // Call nsIMdbThumb::DoMore() until done, or until the thumb is broken, and
-  // then the import will be finished.
-
-  NS_IMETHOD ImportFile(   // import content from port
-      nsIMdbEnv* ev,       // context
-      nsIMdbFile* ioFile,  // the file with content to add to store
-      nsIMdbThumb** acqThumb) override;  // acquire thumb for incremental import
-  // Call nsIMdbThumb::DoMore() until done, or until the thumb is broken, and
-  // then the import will be finished.
-  // } ----- end import/export methods -----
-
-  // { ----- begin hinting methods -----
-  NS_IMETHOD
-  ShareAtomColumnsHint(       // advise re shared column content atomizing
-      nsIMdbEnv* ev,          // context
-      mdb_scope inScopeHint,  // zero, or suggested shared namespace
-      const mdbColumnSet* inColumnSet)
-      override;  // cols desired tokenized together
-
-  NS_IMETHOD
-  AvoidAtomColumnsHint(  // advise column with poor atomizing prospects
-      nsIMdbEnv* ev,     // context
-      const mdbColumnSet* inColumnSet)
-      override;  // cols with poor atomizing prospects
-  // } ----- end hinting methods -----
 
   // { ----- begin commit methods -----
   NS_IMETHOD LargeCommit(  // save important changes if at all possible
@@ -490,14 +315,6 @@ class morkStore : public morkObject, public nsIMdbStore {
 
   // } ===== end nsIMdbStore methods =====
 
- public:  // typesafe refcounting inlines calling inherited morkNode methods
-  static void SlotWeakPort(morkPort* me, morkEnv* ev, morkPort** ioSlot) {
-    morkNode::SlotWeakNode((morkNode*)me, ev, (morkNode**)ioSlot);
-  }
-
-  static void SlotStrongPort(morkPort* me, morkEnv* ev, morkPort** ioSlot) {
-    morkNode::SlotStrongNode((morkNode*)me, ev, (morkNode**)ioSlot);
-  }
   // public: // slots inherited from morkPort (meant to inform only)
   // nsIMdbHeap*     mNode_Heap;
   // mork_able    mNode_Mutable; // can this node be modified?
@@ -514,16 +331,12 @@ class morkStore : public morkObject, public nsIMdbStore {
   // nsIMdbHeap*     mPort_Heap;     // heap in which this port allocs objects
 
  public:  // state is public because the entire Mork system is private
-  // mStore_OidAtomSpace might be unnecessary; I don't remember why I wanted it.
-  morkAtomSpace* mStore_OidAtomSpace;       // ground atom space for oids
   morkAtomSpace* mStore_GroundAtomSpace;    // ground atom space for scopes
   morkAtomSpace* mStore_GroundColumnSpace;  // ground column space for scopes
 
   nsIMdbFile* mStore_File;      // the file containing Mork text
   morkStream* mStore_InStream;  // stream using file used by the builder
   morkBuilder* mStore_Builder;  // to parse Mork text and build structures
-
-  morkStream* mStore_OutStream;  // stream using file used by the writer
 
   morkRowSpaceMap mStore_RowSpaces;    // maps mork_scope -> morkSpace
   morkAtomSpaceMap mStore_AtomSpaces;  // maps mork_scope -> morkSpace
@@ -563,7 +376,6 @@ class morkStore : public morkObject, public nsIMdbStore {
   mork_bool mStore_CanAutoAssignAtomIdentity;
   mork_bool mStore_CanDirty;           // changes imply the store becomes dirty?
   mork_u1 mStore_CanWriteIncremental;  // compress not required?
-  mork_u1 mStore_Pad;                  // for u4 alignment
 
   // mStore_CanDirty should be FALSE when parsing a file while building the
   // content going into the store, because such data structure modifications
@@ -580,9 +392,7 @@ class morkStore : public morkObject, public nsIMdbStore {
 
  public:  // more specific dirty methods for store:
   void SetStoreDirty() { this->SetNodeDirty(); }
-  void SetStoreClean() { this->SetNodeClean(); }
 
-  mork_bool IsStoreClean() const { return this->IsNodeClean(); }
   mork_bool IsStoreDirty() const { return this->IsNodeDirty(); }
 
  public:  // setting dirty based on CanDirty:
@@ -613,15 +423,12 @@ class morkStore : public morkObject, public nsIMdbStore {
   // true when mStore_CanWriteIncremental && store has file large enough
 
  public:  // lazy creation of members and nested row or atom spaces
-  morkAtomSpace* LazyGetOidAtomSpace(morkEnv* ev);
   morkAtomSpace* LazyGetGroundAtomSpace(morkEnv* ev);
   morkAtomSpace* LazyGetGroundColumnSpace(morkEnv* ev);
 
   morkStream* LazyGetInStream(morkEnv* ev);
   morkBuilder* LazyGetBuilder(morkEnv* ev);
   void ForgetBuilder(morkEnv* ev);
-
-  morkStream* LazyGetOutStream(morkEnv* ev);
 
   morkRowSpace* LazyGetRowSpace(morkEnv* ev, mdb_scope inRowScope);
   morkAtomSpace* LazyGetAtomSpace(morkEnv* ev, mdb_scope inAtomScope);
@@ -665,8 +472,6 @@ class morkStore : public morkObject, public nsIMdbStore {
  public:  // other store methods
   void RenumberAllCollectableContent(morkEnv* ev);
 
-  nsIMdbStore* AcquireStoreHandle(morkEnv* ev);  // mObject_Handle
-
   morkPool* StorePool() { return &mStore_Pool; }
 
   mork_bool OpenStoreFile(morkEnv* ev,  // return value equals ev->Good()
@@ -688,12 +493,9 @@ class morkStore : public morkObject, public nsIMdbStore {
 
   mork_token BufToToken(morkEnv* ev, const morkBuf* inBuf);
   mork_token StringToToken(morkEnv* ev, const char* inTokenName);
-  mork_token QueryToken(morkEnv* ev, const char* inTokenName);
   void TokenToString(morkEnv* ev, mdb_token inToken, mdbYarn* outTokenName);
 
   mork_bool MidToOid(morkEnv* ev, const morkMid& inMid, mdbOid* outOid);
-  mork_bool OidToYarn(morkEnv* ev, const mdbOid& inOid, mdbYarn* outYarn);
-  mork_bool MidToYarn(morkEnv* ev, const morkMid& inMid, mdbYarn* outYarn);
 
   morkBookAtom* MidToAtom(morkEnv* ev, const morkMid& inMid);
   morkRow* MidToRow(morkEnv* ev, const morkMid& inMid);
@@ -708,9 +510,6 @@ class morkStore : public morkObject, public nsIMdbStore {
 
   static void SmallTokenToOneByteYarn(morkEnv* ev, mdb_token inToken,
                                       mdbYarn* outYarn);
-
-  mork_bool HasTableKind(morkEnv* ev, mdb_scope inRowScope,
-                         mdb_kind inTableKind, mdb_count* outTableCount);
 
   morkTable* GetTableKind(morkEnv* ev, mdb_scope inRowScope,
                           mdb_kind inTableKind, mdb_count* outTableCount,

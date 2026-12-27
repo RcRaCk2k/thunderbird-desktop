@@ -662,10 +662,8 @@ nsresult nsMsgDBView::FetchDate(nsIMsgDBHdr* aHdr, nsAString& aDateString,
 
       if (!sConnectorPattern) {
         nsAutoCString locale;
-        AutoTArray<nsCString, 10> regionalPrefsLocales;
-        mozilla::intl::LocaleService::GetInstance()->GetRegionalPrefsLocales(
-            regionalPrefsLocales);
-        locale.Assign(regionalPrefsLocales[0]);
+        mozilla::intl::LocaleService::GetInstance()->GetRegionalPrefsLocale(
+            locale);
         nsAutoCString str;
         mozilla::intl::OSPreferences::GetInstance()
             ->GetDateTimeConnectorPattern(locale, str);
@@ -1088,8 +1086,7 @@ nsMsgDBView::GetRowProperties(int32_t index, nsAString& properties) {
   bool isNew = flags & nsMsgMessageFlags::New;
   if (isNew) properties.AppendLiteral(" new");
 
-  if (m_flags[index] & nsMsgMessageFlags::Marked)
-    properties.AppendLiteral(" flagged");
+  if (flags & nsMsgMessageFlags::Marked) properties.AppendLiteral(" flagged");
 
   // Give the custom column handlers a chance to style the row.
   for (int i = 0; i < m_customColumnHandlers.Count(); i++) {
@@ -1751,7 +1748,7 @@ nsMsgDBView::CellDataForColumns(int32_t aRow,
   nsTArray<nsString> _columnNames = aColumnNames.Clone();
   // If we're rendering a dummy row, always append unread and total count if we
   // don't fetch them already as we need them for the subject column.
-  if (aProperties.LowerCaseEqualsLiteral("dummy")) {
+  if (m_flags[aRow] & MSG_VIEW_FLAG_DUMMY) {
     nsString unreadColName = u"unreadCol"_ns;
     if (!_columnNames.Contains(unreadColName)) {
       _columnNames.AppendElement(unreadColName);
@@ -2063,16 +2060,12 @@ nsMsgDBView::DoCommand(nsMsgViewCommandTypeValue command) {
 
   nsresult rv = NS_OK;
   switch (command) {
-    case nsMsgViewCommandType::downloadSelectedForOffline:
-      return DownloadForOffline(mInteractive, selection);
-    case nsMsgViewCommandType::downloadFlaggedForOffline:
-      return DownloadFlaggedForOffline(mInteractive);
     case nsMsgViewCommandType::deleteMsg:
     case nsMsgViewCommandType::deleteNoTrash:
     case nsMsgViewCommandType::junk:
     case nsMsgViewCommandType::unjunk:
       rv = ApplyCommandToIndices(command, selection);
-      NoteChange(0, 0, nsMsgViewNotificationCode::none);
+      NoteChange(0, 0, eNotificationCode::none);
       break;
     case nsMsgViewCommandType::toggleThreadWatched:
       rv = ToggleWatched(selection);
@@ -2163,16 +2156,12 @@ nsMsgDBView::GetCommandStatus(nsMsgViewCommandTypeValue command, bool* status) {
       *status = GetSize() && JunkControlsEnabled(nsMsgViewIndex_None);
       break;
     case nsMsgViewCommandType::toggleThreadWatched:
-    case nsMsgViewCommandType::downloadSelectedForOffline:
       *status = haveSelection;
       break;
     case nsMsgViewCommandType::junk:
     case nsMsgViewCommandType::unjunk:
       *status = haveSelection && !selection.IsEmpty() &&
                 JunkControlsEnabled(selection[0]);
-      break;
-    case nsMsgViewCommandType::downloadFlaggedForOffline:
-      *status = true;
       break;
     default:
       NS_ASSERTION(false, "invalid command type");
@@ -2414,8 +2403,7 @@ nsresult nsMsgDBView::RemoveByIndex(nsMsgViewIndex index) {
   // The call to NoteChange() has to happen after we remove the key as
   // NoteChange() will call RowCountChanged() which will call our GetRowCount().
   // An example where view is not the listener - D&D messages.
-  if (!m_deletingRows)
-    NoteChange(index, -1, nsMsgViewNotificationCode::insertOrDelete);
+  if (!m_deletingRows) NoteChange(index, -1, eNotificationCode::insertOrDelete);
 
   return NS_OK;
 }
@@ -2452,50 +2440,6 @@ nsresult nsMsgDBView::DeleteMessages(bool interactive,
     m_deletingRows = false;
   }
 
-  return rv;
-}
-
-nsresult nsMsgDBView::DownloadForOffline(
-    bool interactive, nsTArray<nsMsgViewIndex> const& selection) {
-  nsTArray<RefPtr<nsIMsgDBHdr>> selectedMessages;
-  nsresult rv = GetHeadersFromSelection(selection, selectedMessages);
-  nsTArray<RefPtr<nsIMsgDBHdr>> messages;
-  if (NS_SUCCEEDED(rv)) {
-    std::copy_if(selectedMessages.cbegin(), selectedMessages.cend(),
-                 MakeBackInserter(messages), [](const auto& msgHdr) {
-                   uint32_t flags = 0;
-                   msgHdr->GetFlags(&flags);
-                   return !(flags & nsMsgMessageFlags::Offline);
-                 });
-  }
-
-  m_folder->DownloadMessagesForOffline(messages, interactive);
-  return rv;
-}
-
-nsresult nsMsgDBView::DownloadFlaggedForOffline(bool interactive) {
-  nsresult rv = NS_OK;
-  nsTArray<RefPtr<nsIMsgDBHdr>> messages;
-  nsCOMPtr<nsIMsgEnumerator> enumerator;
-  rv = GetMessageEnumerator(getter_AddRefs(enumerator));
-  if (NS_SUCCEEDED(rv) && enumerator) {
-    bool hasMore;
-    while (NS_SUCCEEDED(rv = enumerator->HasMoreElements(&hasMore)) &&
-           hasMore) {
-      nsCOMPtr<nsIMsgDBHdr> header;
-      rv = enumerator->GetNext(getter_AddRefs(header));
-      if (header && NS_SUCCEEDED(rv)) {
-        uint32_t flags;
-        header->GetFlags(&flags);
-        if ((flags & nsMsgMessageFlags::Marked) &&
-            !(flags & nsMsgMessageFlags::Offline)) {
-          messages.AppendElement(header);
-        }
-      }
-    }
-  }
-
-  m_folder->DownloadMessagesForOffline(messages, interactive);
   return rv;
 }
 
@@ -3674,7 +3618,9 @@ nsMsgViewIndex nsMsgDBView::FindHdr(nsIMsgDBHdr* msgHdr,
   if (viewIndex != nsMsgViewIndex_None) {
     nsCOMPtr<nsIMsgDBHdr> foundMsgHdr;
     nsresult rv = GetMsgHdrForViewIndex(viewIndex, getter_AddRefs(foundMsgHdr));
-    if (NS_FAILED(rv) || foundMsgHdr != msgHdr) {
+    bool equal;
+    foundMsgHdr->Equals(msgHdr, &equal);
+    if (NS_FAILED(rv) || !equal) {
       viewIndex = nsMsgViewIndex_None;
     }
   }
@@ -3850,9 +3796,9 @@ nsresult nsMsgDBView::ExpandByIndex(nsMsgViewIndex index,
   }
 
   m_flags[index] = flags;
-  NoteChange(index, 1, nsMsgViewNotificationCode::changed);
+  NoteChange(index, 1, eNotificationCode::changed);
 
-  NoteChange(index + 1, numExpanded, nsMsgViewNotificationCode::insertOrDelete);
+  NoteChange(index + 1, numExpanded, eNotificationCode::insertOrDelete);
 
   if (pNumExpanded != nullptr) *pNumExpanded = numExpanded;
 
@@ -3894,7 +3840,7 @@ nsresult nsMsgDBView::CollapseByIndex(nsMsgViewIndex index,
   flags |= nsMsgMessageFlags::Elided;
 
   m_flags[index] = flags;
-  NoteChange(index, 1, nsMsgViewNotificationCode::changed);
+  NoteChange(index, 1, eNotificationCode::changed);
 
   // Don't count first header in thread.
   int32_t numRemoved = -rowDelta;
@@ -3908,7 +3854,7 @@ nsresult nsMsgDBView::CollapseByIndex(nsMsgViewIndex index,
   RemoveRows(index + 1, numRemoved);
   if (pNumCollapsed != nullptr) *pNumCollapsed = numRemoved;
 
-  NoteChange(index + 1, rowDelta, nsMsgViewNotificationCode::insertOrDelete);
+  NoteChange(index + 1, rowDelta, eNotificationCode::insertOrDelete);
 
   return rv;
 }
@@ -4197,7 +4143,7 @@ nsresult nsMsgDBView::AddHdr(nsIMsgDBHdr* msgHdr, nsMsgViewIndex* resultIndex) {
       // The call to NoteChange() has to happen after we add the key as
       // NoteChange() will call RowCountChanged() which will call our
       // GetRowCount().
-      NoteChange(GetSize() - 1, 1, nsMsgViewNotificationCode::insertOrDelete);
+      NoteChange(GetSize() - 1, 1, eNotificationCode::insertOrDelete);
     } else {
       InsertMsgHdrAt(0, msgHdr, msgKey, flags, levelToAdd);
       if (resultIndex) *resultIndex = 0;
@@ -4205,7 +4151,7 @@ nsresult nsMsgDBView::AddHdr(nsIMsgDBHdr* msgHdr, nsMsgViewIndex* resultIndex) {
       // The call to NoteChange() has to happen after we insert the key as
       // NoteChange() will call RowCountChanged() which will call our
       // GetRowCount().
-      NoteChange(0, 1, nsMsgViewNotificationCode::insertOrDelete);
+      NoteChange(0, 1, eNotificationCode::insertOrDelete);
     }
 
     m_sortValid = false;
@@ -4216,7 +4162,7 @@ nsresult nsMsgDBView::AddHdr(nsIMsgDBHdr* msgHdr, nsMsgViewIndex* resultIndex) {
     // The call to NoteChange() has to happen after we add the key as
     // NoteChange() will call RowCountChanged() which will call our
     // GetRowCount().
-    NoteChange(insertIndex, 1, nsMsgViewNotificationCode::insertOrDelete);
+    NoteChange(insertIndex, 1, eNotificationCode::insertOrDelete);
   }
 
   OnHeaderAddedOrDeleted();
@@ -4642,7 +4588,7 @@ nsMsgDBView::OnHdrFlagsChanged(nsIMsgDBHdr* aHdrChanged, uint32_t aOldFlags,
       // Tell the view the extra flag changed, so it can
       // update the previous view, if any.
       OnExtraFlagChanged(index, aNewFlags);
-      NoteChange(index, 1, nsMsgViewNotificationCode::changed);
+      NoteChange(index, 1, eNotificationCode::changed);
     }
 
     uint32_t deltaFlags = (aOldFlags ^ aNewFlags);
@@ -4657,7 +4603,7 @@ nsMsgDBView::OnHdrFlagsChanged(nsIMsgDBHdr* aHdrChanged, uint32_t aOldFlags,
 
       // May need to fix thread counts.
       if (threadIndex != nsMsgViewIndex_None && threadIndex != index)
-        NoteChange(threadIndex, 1, nsMsgViewNotificationCode::changed);
+        NoteChange(threadIndex, 1, eNotificationCode::changed);
     }
   }
 
@@ -4708,7 +4654,7 @@ nsMsgDBView::OnHdrDeleted(nsIMsgDBHdr* aHdrChanged, nsMsgKey aParentKey,
         m_flags[threadRootIndex] &=
             ~(nsMsgMessageFlags::Elided | MSG_VIEW_FLAG_HASCHILDREN);
       }
-      NoteChange(threadRootIndex, 1, nsMsgViewNotificationCode::changed);
+      NoteChange(threadRootIndex, 1, eNotificationCode::changed);
     }
   }
 
@@ -4733,7 +4679,7 @@ nsMsgDBView::OnHdrPropertyChanged(nsIMsgDBHdr* aHdrToChange,
   if (aHdrToChange) {
     nsMsgViewIndex index = FindHdr(aHdrToChange);
     if (index != nsMsgViewIndex_None)
-      NoteChange(index, 1, nsMsgViewNotificationCode::changed);
+      NoteChange(index, 1, eNotificationCode::changed);
   }
 
   return NS_OK;
@@ -4805,11 +4751,12 @@ nsMsgDBView::GetSuppressChangeNotifications(
 }
 
 void nsMsgDBView::NoteChange(nsMsgViewIndex firstLineChanged,
-                             int32_t numChanged,
-                             nsMsgViewNotificationCodeValue changeType) {
+                             int32_t numChanged, eNotificationCode changeType) {
   if ((mTree || mJSTree) && !mSuppressChangeNotification) {
     switch (changeType) {
-      case nsMsgViewNotificationCode::changed:
+      case eNotificationCode::none:
+        break;
+      case eNotificationCode::changed:
         if (mTree) {
           mTree->InvalidateRange(firstLineChanged,
                                  firstLineChanged + numChanged - 1);
@@ -4819,7 +4766,7 @@ void nsMsgDBView::NoteChange(nsMsgViewIndex firstLineChanged,
                                    firstLineChanged + numChanged - 1);
         }
         break;
-      case nsMsgViewNotificationCode::insertOrDelete:
+      case eNotificationCode::insertOrDelete:
         if (numChanged < 0) mRemovingRow = true;
 
         // The caller needs to have adjusted m_keys before getting here, since
@@ -4828,7 +4775,7 @@ void nsMsgDBView::NoteChange(nsMsgViewIndex firstLineChanged,
         if (mJSTree) mJSTree->RowCountChanged(firstLineChanged, numChanged);
         mRemovingRow = false;
         [[fallthrough]];
-      case nsMsgViewNotificationCode::all:
+      case eNotificationCode::all:
         ClearHdrCache();
         break;
     }
@@ -4931,47 +4878,6 @@ nsMsgDBView::SetViewFlags(nsMsgViewFlagsTypeValue aViewFlags) {
     return NS_OK;
 }
 
-nsresult nsMsgDBView::MarkThreadRead(nsIMsgThread* threadHdr) {
-  NS_ASSERTION(threadHdr, "threadHdr is null");
-  if (!threadHdr) return NS_MSG_MESSAGE_NOT_FOUND;
-
-  // We're assuming that all messages in a thread are in the same folder. Which
-  // they will be, unless somebody comes along and makes a new global message
-  // database or something.
-  nsCOMPtr<nsIMsgFolder> folder;
-  nsTArray<RefPtr<nsIMsgDBHdr>> messages;
-
-  uint32_t numChildren;
-  threadHdr->GetNumChildren(&numChildren);
-  for (uint32_t childIndex = 0; childIndex < numChildren; childIndex++) {
-    nsCOMPtr<nsIMsgDBHdr> msgHdr;
-    threadHdr->GetChildHdrAt(childIndex, getter_AddRefs(msgHdr));
-    NS_ASSERTION(msgHdr, "msgHdr is null");
-    if (!msgHdr) {
-      continue;
-    }
-
-    bool isRead;
-    msgHdr->GetIsRead(&isRead);
-    if (isRead) {
-      continue;
-    }
-
-    if (!folder) {
-      msgHdr->GetFolder(getter_AddRefs(folder));
-      NS_ASSERTION(folder, "folder is null");
-    }
-
-    messages.AppendElement(msgHdr);
-  }
-
-  if (folder && !messages.IsEmpty()) {
-    folder->MarkMessagesRead(messages, true);
-  }
-
-  return NS_OK;
-}
-
 bool nsMsgDBView::AdjustReadFlag(nsIMsgDBHdr* msgHdr, uint32_t* msgFlags) {
   // If we're a cross-folder view, just bail on this.
   if (GetFolders()) return *msgFlags & nsMsgMessageFlags::Read;
@@ -4988,265 +4894,6 @@ bool nsMsgDBView::AdjustReadFlag(nsIMsgDBHdr* msgHdr, uint32_t* msgFlags) {
 
   m_db->MarkRead(msgKey, isRead, nullptr);
   return isRead;
-}
-
-// Starting from startIndex, performs the passed in navigation, including
-// any marking read needed, and returns the resultId and resultIndex of the
-// destination of the navigation.  If no message is found in the view,
-// it returns a resultId of nsMsgKey_None and an resultIndex of
-// nsMsgViewIndex_None.
-NS_IMETHODIMP
-nsMsgDBView::ViewNavigate(nsMsgNavigationTypeValue motion, nsMsgKey* pResultKey,
-                          nsMsgViewIndex* pResultIndex,
-                          nsMsgViewIndex* pThreadIndex, bool wrap) {
-  NS_ENSURE_ARG_POINTER(pResultKey);
-  NS_ENSURE_ARG_POINTER(pResultIndex);
-  NS_ENSURE_ARG_POINTER(pThreadIndex);
-
-  nsMsgViewIndex startIndex;
-  if (!mTreeSelection) {
-    startIndex = nsMsgViewIndex_None;
-  } else {
-    int32_t idx;
-    nsresult rv = mTreeSelection->GetCurrentIndex(&idx);
-    NS_ENSURE_SUCCESS(rv, rv);
-    startIndex = (idx < 0) ? nsMsgViewIndex_None : idx;
-  }
-  return nsMsgDBView::NavigateFromPos(motion, startIndex, pResultKey,
-                                      pResultIndex, pThreadIndex, wrap);
-}
-
-nsresult nsMsgDBView::NavigateFromPos(nsMsgNavigationTypeValue motion,
-                                      nsMsgViewIndex startIndex,
-                                      nsMsgKey* pResultKey,
-                                      nsMsgViewIndex* pResultIndex,
-                                      nsMsgViewIndex* pThreadIndex, bool wrap) {
-  nsresult rv = NS_OK;
-  nsMsgViewIndex curIndex;
-  nsMsgViewIndex lastIndex =
-      (GetSize() > 0) ? (nsMsgViewIndex)GetSize() - 1 : nsMsgViewIndex_None;
-  nsMsgViewIndex threadIndex = nsMsgViewIndex_None;
-
-  // If there aren't any messages in the view, bail out.
-  if (GetSize() <= 0) {
-    *pResultIndex = nsMsgViewIndex_None;
-    *pResultKey = nsMsgKey_None;
-    return NS_OK;
-  }
-  *pResultKey = nsMsgKey_None;
-
-  switch (motion) {
-    case nsMsgNavigationType::nextMessage:
-      // Return same index and id on next on last message.
-      *pResultIndex = std::min(startIndex + 1, lastIndex);
-      *pResultKey = m_keys[*pResultIndex];
-      break;
-    case nsMsgNavigationType::previousMessage:
-      if (startIndex != nsMsgViewIndex_None && startIndex > 0) {
-        *pResultIndex = startIndex - 1;
-      }
-      if (IsValidIndex(*pResultIndex)) *pResultKey = m_keys[*pResultIndex];
-      break;
-    case nsMsgNavigationType::nextFlagged:
-      rv = FindNextFlagged(startIndex + 1, pResultIndex);
-      if (IsValidIndex(*pResultIndex)) *pResultKey = m_keys[*pResultIndex];
-      break;
-    case nsMsgNavigationType::previousFlagged:
-      rv = FindPrevFlagged(startIndex, pResultIndex);
-      if (IsValidIndex(*pResultIndex)) *pResultKey = m_keys[*pResultIndex];
-      break;
-    case nsMsgNavigationType::nextUnreadMessage:
-      for (curIndex = (startIndex == nsMsgViewIndex_None) ? 0 : startIndex;
-           curIndex <= lastIndex && lastIndex != nsMsgViewIndex_None;
-           curIndex++) {
-        uint32_t flags = m_flags[curIndex];
-        // Don't return start index since navigate should move.
-        if (!(flags & (nsMsgMessageFlags::Read | MSG_VIEW_FLAG_DUMMY)) &&
-            (curIndex != startIndex)) {
-          *pResultIndex = curIndex;
-          *pResultKey = m_keys[*pResultIndex];
-          break;
-        }
-
-        // Check for collapsed thread with new children.
-        if ((m_viewFlags & nsMsgViewFlagsType::kThreadedDisplay) &&
-            flags & MSG_VIEW_FLAG_ISTHREAD &&
-            flags & nsMsgMessageFlags::Elided) {
-          nsCOMPtr<nsIMsgThread> threadHdr;
-          GetThreadContainingIndex(curIndex, getter_AddRefs(threadHdr));
-          NS_ENSURE_SUCCESS(rv, rv);
-
-          NS_ASSERTION(threadHdr, "threadHdr is null");
-          if (!threadHdr) continue;
-
-          uint32_t numUnreadChildren;
-          threadHdr->GetNumUnreadChildren(&numUnreadChildren);
-          if (numUnreadChildren > 0) {
-            uint32_t numExpanded;
-            ExpandByIndex(curIndex, &numExpanded);
-            lastIndex += numExpanded;
-            if (pThreadIndex) *pThreadIndex = curIndex;
-          }
-        }
-      }
-
-      if (curIndex > lastIndex) {
-        // Wrap around by starting at index 0.
-        if (wrap) {
-          nsMsgKey startKey = GetAt(startIndex);
-          rv = NavigateFromPos(nsMsgNavigationType::nextUnreadMessage,
-                               nsMsgViewIndex_None, pResultKey, pResultIndex,
-                               pThreadIndex, false);
-
-          if (*pResultKey == startKey) {
-            // wrapped around and found start message!
-            *pResultIndex = nsMsgViewIndex_None;
-            *pResultKey = nsMsgKey_None;
-          }
-        } else {
-          *pResultIndex = nsMsgViewIndex_None;
-          *pResultKey = nsMsgKey_None;
-        }
-      }
-      break;
-    case nsMsgNavigationType::previousUnreadMessage:
-      for (curIndex = (startIndex == nsMsgViewIndex_None) ? lastIndex
-                                                          : startIndex - 1;
-           static_cast<int32_t>(curIndex) >= 0; curIndex--) {
-        uint32_t flags = m_flags[curIndex];
-        // Check for collapsed thread with new children.
-        if ((m_viewFlags & nsMsgViewFlagsType::kThreadedDisplay) &&
-            flags & MSG_VIEW_FLAG_ISTHREAD &&
-            flags & nsMsgMessageFlags::Elided) {
-          nsCOMPtr<nsIMsgThread> threadHdr;
-          GetThreadContainingIndex(curIndex, getter_AddRefs(threadHdr));
-          NS_ENSURE_SUCCESS(rv, rv);
-
-          NS_ASSERTION(threadHdr, "threadHdr is null");
-          if (!threadHdr) continue;
-
-          uint32_t numUnreadChildren;
-          threadHdr->GetNumUnreadChildren(&numUnreadChildren);
-          if (numUnreadChildren > 0) {
-            uint32_t numExpanded;
-            ExpandByIndex(curIndex, &numExpanded);
-            if (pThreadIndex) *pThreadIndex = curIndex;
-            curIndex += numExpanded + 1;
-            lastIndex += numExpanded;
-            continue;
-          }
-        }
-
-        if (!(flags & (nsMsgMessageFlags::Read | MSG_VIEW_FLAG_DUMMY))) {
-          *pResultIndex = curIndex;
-          *pResultKey = m_keys[*pResultIndex];
-          break;
-        }
-      }
-      break;
-    case nsMsgNavigationType::nextUnreadThread:
-      if (startIndex != nsMsgViewIndex_None) {
-        nsCOMPtr<nsIMsgThread> threadHdr;
-        rv = GetThreadContainingIndex(startIndex, getter_AddRefs(threadHdr));
-        NS_ENSURE_SUCCESS(rv, rv);
-        rv = MarkThreadRead(threadHdr);
-        NS_ENSURE_SUCCESS(rv, rv);
-      }
-
-      return NavigateFromPos(nsMsgNavigationType::nextUnreadMessage, startIndex,
-                             pResultKey, pResultIndex, pThreadIndex, true);
-    case nsMsgNavigationType::toggleThreadKilled: {
-      bool resultKilled;
-      nsMsgViewIndexArray selection;
-      GetIndicesForSelection(selection);
-      ToggleIgnored(selection, &threadIndex, &resultKilled);
-      if (resultKilled) {
-        return NavigateFromPos(nsMsgNavigationType::nextUnreadThread,
-                               threadIndex, pResultKey, pResultIndex,
-                               pThreadIndex, true);
-      } else {
-        *pResultIndex = nsMsgViewIndex_None;
-        *pResultKey = nsMsgKey_None;
-        return NS_OK;
-      }
-    }
-    case nsMsgNavigationType::toggleSubthreadKilled: {
-      bool resultKilled;
-      nsMsgViewIndexArray selection;
-      GetIndicesForSelection(selection);
-      ToggleMessageKilled(selection, &threadIndex, &resultKilled);
-      if (resultKilled) {
-        return NavigateFromPos(nsMsgNavigationType::nextUnreadMessage,
-                               threadIndex, pResultKey, pResultIndex,
-                               pThreadIndex, true);
-      } else {
-        *pResultIndex = nsMsgViewIndex_None;
-        *pResultKey = nsMsgKey_None;
-        return NS_OK;
-      }
-    }
-    // Check where navigate says this will take us. If we have the message
-    // in the view, return it. Otherwise, return an error.
-    case nsMsgNavigationType::back:
-    case nsMsgNavigationType::forward:
-      // Handled purely in JS.
-      *pResultIndex = nsMsgViewIndex_None;
-      *pResultKey = nsMsgKey_None;
-      break;
-    default:
-      NS_ERROR("unsupported motion");
-      break;
-  }
-
-  return NS_OK;
-}
-
-// Note that these routines do NOT expand collapsed threads! This mimics the
-// old behaviour, but it's also because we don't remember whether a thread
-// contains a flagged message the same way we remember if a thread contains
-// new messages. It would be painful to dive down into each collapsed thread
-// to update navigate status. We could cache this info, but it would still be
-// expensive the first time this status needs to get updated.
-nsresult nsMsgDBView::FindNextFlagged(nsMsgViewIndex startIndex,
-                                      nsMsgViewIndex* pResultIndex) {
-  nsMsgViewIndex lastIndex = (nsMsgViewIndex)GetSize() - 1;
-  nsMsgViewIndex curIndex;
-
-  *pResultIndex = nsMsgViewIndex_None;
-
-  if (GetSize() > 0) {
-    for (curIndex = startIndex; curIndex <= lastIndex; curIndex++) {
-      uint32_t flags = m_flags[curIndex];
-      if (flags & nsMsgMessageFlags::Marked) {
-        *pResultIndex = curIndex;
-        break;
-      }
-    }
-  }
-
-  return NS_OK;
-}
-
-nsresult nsMsgDBView::FindPrevFlagged(nsMsgViewIndex startIndex,
-                                      nsMsgViewIndex* pResultIndex) {
-  nsMsgViewIndex curIndex;
-
-  *pResultIndex = nsMsgViewIndex_None;
-
-  if (GetSize() > 0 && IsValidIndex(startIndex)) {
-    curIndex = startIndex;
-    do {
-      if (curIndex != 0) curIndex--;
-
-      uint32_t flags = m_flags[curIndex];
-      if (flags & nsMsgMessageFlags::Marked) {
-        *pResultIndex = curIndex;
-        break;
-      }
-    } while (curIndex != 0);
-  }
-
-  return NS_OK;
 }
 
 bool nsMsgDBView::IsValidIndex(nsMsgViewIndex index) {
@@ -5281,78 +4928,6 @@ nsresult nsMsgDBView::SetExtraFlag(nsMsgViewIndex index, uint32_t extraflag) {
 
   m_flags[index] = extraflag;
   OnExtraFlagChanged(index, extraflag);
-  return NS_OK;
-}
-
-nsresult nsMsgDBView::ToggleIgnored(nsTArray<nsMsgViewIndex> const& selection,
-                                    nsMsgViewIndex* resultIndex,
-                                    bool* resultToggleState) {
-  nsCOMPtr<nsIMsgThread> thread;
-
-  // Ignored state is toggled based on the first selected thread.
-  nsMsgViewIndex threadIndex =
-      GetThreadFromMsgIndex(selection[0], getter_AddRefs(thread));
-  NS_ENSURE_STATE(thread);
-  uint32_t threadFlags;
-  thread->GetFlags(&threadFlags);
-  uint32_t ignored = threadFlags & nsMsgMessageFlags::Ignored;
-
-  // Process threads in reverse order.
-  // Otherwise collapsing the threads will invalidate the indices.
-  threadIndex = nsMsgViewIndex_None;
-  uint32_t numIndices = selection.Length();
-  while (numIndices) {
-    numIndices--;
-    if (selection[numIndices] < threadIndex) {
-      threadIndex =
-          GetThreadFromMsgIndex(selection[numIndices], getter_AddRefs(thread));
-      thread->GetFlags(&threadFlags);
-      if ((threadFlags & nsMsgMessageFlags::Ignored) == ignored)
-        SetThreadIgnored(thread, threadIndex, !ignored);
-    }
-  }
-
-  if (resultIndex) *resultIndex = threadIndex;
-
-  if (resultToggleState) *resultToggleState = !ignored;
-
-  return NS_OK;
-}
-
-nsresult nsMsgDBView::ToggleMessageKilled(
-    nsTArray<nsMsgViewIndex> const& selection, nsMsgViewIndex* resultIndex,
-    bool* resultToggleState) {
-  NS_ENSURE_ARG_POINTER(resultToggleState);
-
-  nsCOMPtr<nsIMsgDBHdr> header;
-  // Ignored state is toggled based on the first selected message.
-  nsresult rv = GetMsgHdrForViewIndex(selection[0], getter_AddRefs(header));
-  NS_ENSURE_SUCCESS(rv, rv);
-
-  uint32_t msgFlags;
-  header->GetFlags(&msgFlags);
-  uint32_t ignored = msgFlags & nsMsgMessageFlags::Ignored;
-
-  // Process messages in reverse order.
-  // Otherwise the indices may be invalidated.
-  nsMsgViewIndex msgIndex = nsMsgViewIndex_None;
-  uint32_t numIndices = selection.Length();
-  while (numIndices) {
-    numIndices--;
-    if (selection[numIndices] < msgIndex) {
-      msgIndex = selection[numIndices];
-      rv = GetMsgHdrForViewIndex(msgIndex, getter_AddRefs(header));
-      NS_ENSURE_SUCCESS(rv, rv);
-      header->GetFlags(&msgFlags);
-      if ((msgFlags & nsMsgMessageFlags::Ignored) == ignored)
-        SetSubthreadKilled(header, msgIndex, !ignored);
-    }
-  }
-
-  if (resultIndex) *resultIndex = msgIndex;
-
-  if (resultToggleState) *resultToggleState = !ignored;
-
   return NS_OK;
 }
 
@@ -5405,76 +4980,12 @@ nsresult nsMsgDBView::ToggleWatched(nsTArray<nsMsgViewIndex> const& selection) {
   return NS_OK;
 }
 
-nsresult nsMsgDBView::SetThreadIgnored(nsIMsgThread* thread,
-                                       nsMsgViewIndex threadIndex,
-                                       bool ignored) {
-  if (!IsValidIndex(threadIndex)) return NS_MSG_INVALID_DBVIEW_INDEX;
-
-  NoteChange(threadIndex, 1, nsMsgViewNotificationCode::changed);
-  if (ignored) {
-    MarkThreadRead(thread);
-    CollapseByIndex(threadIndex, nullptr);
-  }
-
-  if (!m_db) return NS_ERROR_FAILURE;
-
-  return m_db->MarkThreadIgnored(thread, m_keys[threadIndex], ignored, this);
-}
-
-nsresult nsMsgDBView::SetSubthreadKilled(nsIMsgDBHdr* header,
-                                         nsMsgViewIndex msgIndex,
-                                         bool ignored) {
-  if (!IsValidIndex(msgIndex)) return NS_MSG_INVALID_DBVIEW_INDEX;
-
-  NoteChange(msgIndex, 1, nsMsgViewNotificationCode::changed);
-
-  if (!m_db) return NS_ERROR_FAILURE;
-
-  nsMsgKey headKey;
-  header->GetMessageKey(&headKey);
-
-  nsresult rv = m_db->MarkKilled(headKey, ignored, this);
-  NS_ENSURE_SUCCESS(rv, rv);
-
-  if (ignored) {
-    nsCOMPtr<nsIMsgThread> thread;
-    nsresult rv;
-    rv = GetThreadContainingMsgHdr(header, getter_AddRefs(thread));
-    // So we didn't mark threads read.
-    if (NS_FAILED(rv)) return NS_OK;
-
-    uint32_t children, current;
-    thread->GetNumChildren(&children);
-
-    for (current = 0; current < children; current++) {
-      nsMsgKey newKey;
-      thread->GetChildKeyAt(current, &newKey);
-      if (newKey == headKey) break;
-    }
-
-    // Process all messages, starting with this message.
-    for (; current < children; current++) {
-      nsCOMPtr<nsIMsgDBHdr> nextHdr;
-      bool isKilled;
-
-      thread->GetChildHdrAt(current, getter_AddRefs(nextHdr));
-      nextHdr->GetIsKilled(&isKilled);
-
-      // Ideally, the messages should stop processing here.
-      // However, the children are ordered not by thread...
-      if (isKilled) nextHdr->MarkRead(true);
-    }
-  }
-
-  return NS_OK;
-}
-
 nsresult nsMsgDBView::SetThreadWatched(nsIMsgThread* thread,
                                        nsMsgViewIndex index, bool watched) {
   if (!IsValidIndex(index)) return NS_MSG_INVALID_DBVIEW_INDEX;
 
   nsresult rv = m_db->MarkThreadWatched(thread, m_keys[index], watched, this);
-  NoteChange(index, 1, nsMsgViewNotificationCode::changed);
+  NoteChange(index, 1, eNotificationCode::changed);
   return rv;
 }
 
@@ -5739,7 +5250,7 @@ nsMsgDBView::OnDeleteCompleted(bool aSucceeded) {
 
       for (uint32_t i = 0; i < numIndices; i++)
         NoteChange(mIndicesToNoteChange[i], -1,
-                   nsMsgViewNotificationCode::insertOrDelete);
+                   eNotificationCode::insertOrDelete);
 
       if (numIndices > 1) {
         if (mTree) mTree->EndUpdateBatch();

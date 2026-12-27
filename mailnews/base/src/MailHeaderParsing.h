@@ -17,6 +17,13 @@ class IHeaderBlock;
 struct RawHdr;
 
 /**
+ * Reads a raw RFC5322 message header block, leaving individual values within
+ * fields unparsed. The keywords are from the first X-Mozilla-Keys header, even
+ * when it is blank, as that is the one the message store writes.
+ */
+RawHdr ReadRawMailHeaders(mozilla::Span<const char> raw);
+
+/**
  * Parses a raw RFC5322 message header block, using the values to fill out
  * a RawHdr struct ready for loading into our message DB.
  */

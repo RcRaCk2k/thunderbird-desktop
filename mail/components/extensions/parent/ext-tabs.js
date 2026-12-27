@@ -7,7 +7,9 @@ ChromeUtils.defineESModuleGetters(this, {
 });
 
 var { getMessageManagerGroup, getTriggeringPrincipalForTabCreate } =
-  ChromeUtils.importESModule("resource:///modules/ExtensionUtilities.sys.mjs");
+  ChromeUtils.importESModule(
+    "moz-src:///comm/mail/components/extensions/ExtensionUtilities.sys.mjs"
+  );
 var { openLinkExternally } = ChromeUtils.importESModule(
   "resource:///modules/LinkHelper.sys.mjs"
 );
@@ -694,15 +696,6 @@ this.tabs = class extends ExtensionAPIPersistent {
         },
 
         async query(queryInfo) {
-          if (!extension.hasPermission("tabs")) {
-            if (queryInfo.url !== null || queryInfo.title !== null) {
-              return Promise.reject({
-                message:
-                  'The "tabs" permission is required to use the query API with the "url" or "title" parameters',
-              });
-            }
-          }
-
           // Make ext-tabs-base happy since it does a strict check.
           queryInfo.screen = null;
 

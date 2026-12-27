@@ -21,10 +21,6 @@ pub fn features_to_naga_capabilities(
         features.contains(wgt::Features::SHADER_F16),
     );
     caps.set(
-        Caps::SHADER_FLOAT16_IN_FLOAT32,
-        downlevel.contains(wgt::DownlevelFlags::SHADER_F16_IN_F32),
-    );
-    caps.set(
         Caps::SHADER_INT16,
         features.contains(wgt::Features::SHADER_I16),
     );
@@ -184,12 +180,20 @@ pub fn features_to_naga_capabilities(
         features.intersects(wgt::Features::EXPERIMENTAL_RAY_TRACING_PIPELINES),
     );
     caps.set(
+        Caps::RAY_TRACING_INVOCATION_REORDER,
+        features.intersects(wgt::Features::EXPERIMENTAL_RAY_TRACING_INVOCATION_REORDER),
+    );
+    caps.set(
         Caps::LINEAR_INTERPOLATION,
         downlevel.contains(wgt::DownlevelFlags::LINEAR_INTERPOLATION),
     );
     caps.set(
         Caps::DEBUG_PRINTF,
         features.contains(wgt::Features::DEBUG_PRINTF),
+    );
+    caps.set(
+        Caps::UNRESTRICTED_POINTER_PARAMETERS,
+        downlevel.contains(wgt::DownlevelFlags::UNRESTRICTED_POINTER_PARAMETERS),
     );
     caps
 }

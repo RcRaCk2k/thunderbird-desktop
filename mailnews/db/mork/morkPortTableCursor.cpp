@@ -73,7 +73,6 @@ morkPortTableCursor::morkPortTableCursor(morkEnv* ev, const morkUsage& inUsage,
   if (ev->Good()) {
     if (ioStore && ioSlotHeap) {
       mCursor_Pos = -1;
-      mCursor_Seed = 0;  // let the iterator do its own seed handling
       morkStore::SlotWeakStore(ioStore, ev, &mPortTableCursor_Store);
 
       if (this->SetRowScope(ev, inRowScope))
@@ -85,7 +84,7 @@ morkPortTableCursor::morkPortTableCursor(morkEnv* ev, const morkUsage& inUsage,
   }
 }
 
-NS_IMPL_ISUPPORTS_INHERITED(morkPortTableCursor, morkCursor,
+NS_IMPL_ISUPPORTS_INHERITED(morkPortTableCursor, morkObject,
                             nsIMdbPortTableCursor)
 
 morkEnv* morkPortTableCursor::CanUsePortTableCursor(nsIMdbEnv* mev,
@@ -108,7 +107,6 @@ morkEnv* morkPortTableCursor::CanUsePortTableCursor(nsIMdbEnv* mev,
     morkEnv* ev) {
   if (this->IsNode()) {
     mCursor_Pos = -1;
-    mCursor_Seed = 0;
     mPortTableCursor_LastTable = 0;
     morkStore::SlotWeakStore((morkStore*)0, ev, &mPortTableCursor_Store);
     morkRowSpace::SlotStrongRowSpace((morkRowSpace*)0, ev,
@@ -236,23 +234,11 @@ morkTable* morkPortTableCursor::NextTable(morkEnv* ev) {
 
     if (space)  // have a space remaining that might hold tables?
     {
-#ifdef MORK_BEAD_OVER_NODE_MAPS
       morkTableMapIter* ti = &mPortTableCursor_TableIter;
       morkTable* table =
           (mPortTableCursor_LastTable) ? ti->NextTable(ev) : ti->FirstTable(ev);
 
-      for (; table && ev->Good(); table = ti->NextTable(ev))
-#else  /*MORK_BEAD_OVER_NODE_MAPS*/
-      mork_tid* key = 0;     // ignore keys in table map
-      morkTable* table = 0;  // old value table in the map
-      morkTableMapIter* ti = &mPortTableCursor_TableIter;
-      mork_change* c = (mPortTableCursor_LastTable)
-                           ? ti->NextTable(ev, key, &table)
-                           : ti->FirstTable(ev, key, &table);
-
-      for (; c && ev->Good(); c = ti->NextTable(ev, key, &table))
-#endif /*MORK_BEAD_OVER_NODE_MAPS*/
-      {
+      for (; table && ev->Good(); table = ti->NextTable(ev)) {
         if (table && table->IsTable()) {
           if (!kind || kind == table->mTable_Kind) {
             mPortTableCursor_LastTable = table;  // ti->NextTable() hence
@@ -273,90 +259,6 @@ morkTable* morkPortTableCursor::NextTable(morkEnv* ev) {
 // { ----- begin table iteration methods -----
 
 // { ===== begin nsIMdbPortTableCursor methods =====
-
-// { ----- begin attribute methods -----
-NS_IMETHODIMP
-morkPortTableCursor::SetPort(nsIMdbEnv* mev, nsIMdbPort* ioPort) {
-  NS_ASSERTION(false, "not implemented");
-  return NS_ERROR_NOT_IMPLEMENTED;
-}
-
-NS_IMETHODIMP
-morkPortTableCursor::GetPort(nsIMdbEnv* mev, nsIMdbPort** acqPort) {
-  nsresult outErr = NS_OK;
-  nsIMdbPort* outPort = 0;
-  morkEnv* ev =
-      this->CanUsePortTableCursor(mev, /*inMutable*/ morkBool_kFalse, &outErr);
-  if (ev) {
-    if (mPortTableCursor_Store)
-      outPort = mPortTableCursor_Store->AcquireStoreHandle(ev);
-    outErr = ev->AsErr();
-  }
-  if (acqPort) *acqPort = outPort;
-  return outErr;
-}
-
-NS_IMETHODIMP
-morkPortTableCursor::SetRowScope(nsIMdbEnv* mev,  // sets pos to -1
-                                 mdb_scope inRowScope) {
-  nsresult outErr = NS_OK;
-  morkEnv* ev =
-      this->CanUsePortTableCursor(mev, /*inMutable*/ morkBool_kFalse, &outErr);
-  if (ev) {
-    mCursor_Pos = -1;
-
-    SetRowScope(ev, inRowScope);
-    outErr = ev->AsErr();
-  }
-  return outErr;
-}
-
-NS_IMETHODIMP
-morkPortTableCursor::GetRowScope(nsIMdbEnv* mev, mdb_scope* outRowScope) {
-  nsresult outErr = NS_OK;
-  mdb_scope rowScope = 0;
-  morkEnv* ev =
-      this->CanUsePortTableCursor(mev, /*inMutable*/ morkBool_kFalse, &outErr);
-  if (ev) {
-    rowScope = mPortTableCursor_RowScope;
-    outErr = ev->AsErr();
-  }
-  *outRowScope = rowScope;
-  return outErr;
-}
-// setting row scope to zero iterates over all row scopes in port
-
-NS_IMETHODIMP
-morkPortTableCursor::SetTableKind(nsIMdbEnv* mev,  // sets pos to -1
-                                  mdb_kind inTableKind) {
-  nsresult outErr = NS_OK;
-  morkEnv* ev =
-      this->CanUsePortTableCursor(mev, /*inMutable*/ morkBool_kFalse, &outErr);
-  if (ev) {
-    mCursor_Pos = -1;
-
-    SetTableKind(ev, inTableKind);
-    outErr = ev->AsErr();
-  }
-  return outErr;
-}
-
-NS_IMETHODIMP
-morkPortTableCursor::GetTableKind(nsIMdbEnv* mev, mdb_kind* outTableKind)
-// setting table kind to zero iterates over all table kinds in row scope
-{
-  nsresult outErr = NS_OK;
-  mdb_kind tableKind = 0;
-  morkEnv* ev =
-      this->CanUsePortTableCursor(mev, /*inMutable*/ morkBool_kFalse, &outErr);
-  if (ev) {
-    tableKind = mPortTableCursor_TableKind;
-    outErr = ev->AsErr();
-  }
-  *outTableKind = tableKind;
-  return outErr;
-}
-// } ----- end attribute methods -----
 
 // { ----- begin table iteration methods -----
 NS_IMETHODIMP

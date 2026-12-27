@@ -119,7 +119,7 @@ impl<A: hal::Api> Example<A> {
         };
 
         let (adapter, capabilities) = unsafe {
-            let mut adapters = instance.enumerate_adapters(Some(&surface));
+            let mut adapters = instance.enumerate_adapters(Some(&surface), None);
             if adapters.is_empty() {
                 return Err("no adapters found".into());
             }
@@ -137,6 +137,7 @@ impl<A: hal::Api> Example<A> {
                     wgpu_types::Features::empty(),
                     &wgpu_types::Limits::default(),
                     &wgpu_types::MemoryHints::default(),
+                    0,
                 )
                 .unwrap()
         };
@@ -327,6 +328,7 @@ impl<A: hal::Api> Example<A> {
             format: wgpu_types::TextureFormat::Rgba8UnormSrgb,
             usage: wgpu_types::TextureUses::COPY_DST | wgpu_types::TextureUses::RESOURCE,
             memory_flags: hal::MemoryFlags::empty(),
+            texture_binding_view_dimension: Some(wgpu_types::TextureViewDimension::D2),
             view_formats: vec![],
         };
         let texture = unsafe { device.create_texture(&texture_desc).unwrap() };
@@ -784,7 +786,7 @@ impl<A: hal::Api> Example<A> {
                     (&mut ctx.fence, ctx.fence_value),
                 )
                 .unwrap();
-            self.queue.present(&self.surface, surface_tex).unwrap();
+            self.queue.present(&self.surface, surface_tex, &[]).unwrap();
             ctx.used_cmd_bufs.push(cmd_buf);
             ctx.used_views.push(surface_tex_view);
         };

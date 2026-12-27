@@ -25,7 +25,6 @@ var {
   get_about_3pane,
   select_click_row,
   select_none,
-  wait_for_message_display_completion,
 } = ChromeUtils.importESModule(
   "resource://testing-common/mail/FolderDisplayHelpers.sys.mjs"
 );
@@ -36,9 +35,6 @@ var { add_message_to_folder, create_message, msgGen } =
   ChromeUtils.importESModule(
     "resource://testing-common/mail/MessageInjectionHelpers.sys.mjs"
   );
-var { promise_new_window } = ChromeUtils.importESModule(
-  "resource://testing-common/mail/WindowHelpers.sys.mjs"
-);
 const { storeState } = ChromeUtils.importESModule(
   "resource:///modules/CustomizationState.mjs"
 );
@@ -249,6 +245,7 @@ add_task(async function test_attachment_view_expanded() {
 });
 
 add_task(async function test_attachment_name_sanitization() {
+  await ensure_starts_expanded(true);
   await be_in_folder(folder);
 
   const aboutMessage = get_about_message();
@@ -275,6 +272,8 @@ add_task(async function test_attachment_name_sanitization() {
       }
     }
   }
+
+  await SpecialPowers.popPrefEnv();
 });
 
 add_task(async function test_long_attachment_name() {
@@ -302,32 +301,43 @@ add_task(async function test_long_attachment_name() {
 add_task(async function test_attached_message_attachments() {
   await be_in_folder(folder);
 
-  await select_click_row(5);
+  await select_click_row(5, AccessibilityUtils);
   await assert_selected_and_displayed(5);
 
   // Make sure we have the expected number of attachments in the root message:
   // an outer text attachment, an attached email, and an inner text attachment.
   const aboutMessage = get_about_message();
   Assert.equal(
-    aboutMessage.document.getElementById("attachmentList").itemCount,
-    3
+    aboutMessage.currentAttachments.length,
+    3,
+    "The root message should list all three attachments"
   );
 
-  // Open the attached email.
-  const newWindowPromise = promise_new_window("mail:messageWindow");
-  aboutMessage.document
-    .getElementById("attachmentList")
-    .getItemAtIndex(1)
-    .attachment.open();
-  const msgc = await newWindowPromise;
-  await wait_for_message_display_completion(msgc, true);
+  // Open the attached email. With the default mail.openMessageBehavior, it
+  // opens in a new message tab.
+  const tabmail = document.getElementById("tabmail");
+  const tabOpenPromise = BrowserTestUtils.waitForEvent(
+    tabmail.tabContainer,
+    "TabOpen",
+    false,
+    event => event.detail.tabInfo.mode.name == "mailMessageTab"
+  );
+  aboutMessage.currentAttachments[1].open(aboutMessage.browsingContext);
+  const {
+    detail: { tabInfo },
+  } = await tabOpenPromise;
+  await BrowserTestUtils.waitForEvent(tabInfo.chromeBrowser, "MsgLoaded");
 
   // Make sure we have the expected number of attachments in the attached
   // message: just an inner text attachment.
-  Assert.equal(msgc.document.getElementById("attachmentList").itemCount, 1);
+  Assert.equal(
+    tabInfo.chromeBrowser.contentWindow.currentAttachments.length,
+    1,
+    "The attached message should only list its own attachment"
+  );
 
-  await BrowserTestUtils.closeWindow(msgc);
-}).skip(); // supernova - bug 1787094
+  tabmail.closeTab(tabInfo);
+});
 
 add_task(async function test_attachment_name_click() {
   await be_in_folder(folder);

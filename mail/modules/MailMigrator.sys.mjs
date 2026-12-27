@@ -30,7 +30,7 @@ export var MailMigrator = {
   _migrateUI() {
     // The code for this was ported from
     // mozilla/browser/components/nsBrowserGlue.js
-    const UI_VERSION = 68;
+    const UI_VERSION = 69;
     const UI_VERSION_PREF = "mail.ui-rdf.version";
     let currentUIVersion = Services.prefs.getIntPref(UI_VERSION_PREF, 0);
 
@@ -529,11 +529,33 @@ export var MailMigrator = {
       }
 
       if (currentUIVersion < 67) {
-        this._migrateOTREnabled();
+        // preference chat.otr.enable is no longer relevant
       }
 
       if (currentUIVersion < 68) {
         this._migrateRemoteContentPermissions();
+      }
+
+      if (currentUIVersion < 69) {
+        // Bug 2048831 - folder discovery used to write the path of the trash
+        // folder it found into trash_folder_name, which now means the user
+        // picked that folder. Clear the paths it wrote, which are recognisable
+        // by being the default path, so the folder the server reports as
+        // \Trash special-use is used again. Discovery and the folder picker
+        // wrote the same pref, so this also clears the choice of a user who
+        // picked a folder named "Trash" themselves, and the folder the server
+        // reports is used until they pick it again. From now on only picking
+        // a folder writes the pref, so the two can be told apart.
+        for (const server of MailServices.accounts.allServers) {
+          if (server.type != "imap") {
+            continue;
+          }
+          if (server.getStringValue("trash_folder_name") == "Trash") {
+            Services.prefs.clearUserPref(
+              `mail.server.${server.key}.trash_folder_name`
+            );
+          }
+        }
       }
 
       // Migration tasks that may take a long time are not run immediately, but
@@ -565,7 +587,7 @@ export var MailMigrator = {
    * Preserves the winning entry's expiration and the principal's origin attributes.
    */
   _migrateRemoteContentPermissions() {
-    const mailURIBase = "chrome://messenger/content/email=";
+    const mailURIBase = lazy.RemoteContentUtils.MAIL_URI_BASE;
     const entries = new Map();
     for (const permission of Services.perms.getAllByTypes(["image"])) {
       const spec = permission.principal.URI?.spec;
@@ -588,7 +610,7 @@ export var MailMigrator = {
         continue;
       }
       const principal = Services.scriptSecurityManager.createContentPrincipal(
-        Services.io.newURI(mailURIBase + normalized),
+        lazy.RemoteContentUtils.senderPermissionURI(normalized),
         permission.principal.originAttributes
       );
       let entry = entries.get(principal.origin);
@@ -623,28 +645,6 @@ export var MailMigrator = {
       for (const oldPrincipal of oldPrincipals) {
         Services.perms.removeFromPrincipal(oldPrincipal, "image");
       }
-    }
-  },
-
-  /**
-   * OTR is disabled by default. Keep it enabled for profiles that have
-   * known OTR fingerprints of chat partners, unless the user has already
-   * set the pref.
-   */
-  _migrateOTREnabled() {
-    // The old default was true, so a user value can only be false (OTR
-    // disabled by the user). It still counts as a user value here although
-    // it equals the new default: values loaded from prefs.js are kept as
-    // user values for this session, and are only dropped when prefs.js is
-    // written. An explicit true was never stored, so those profiles are
-    // decided by the fingerprints check below.
-    if (Services.prefs.prefHasUserValue("chat.otr.enable")) {
-      return;
-    }
-    const fingerprints = Services.dirsvc.get("ProfD", Ci.nsIFile);
-    fingerprints.append("otr.fingerprints");
-    if (fingerprints.exists() && fingerprints.fileSize > 0) {
-      Services.prefs.setBoolPref("chat.otr.enable", true);
     }
   },
 

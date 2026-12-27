@@ -112,6 +112,14 @@ calendar-dialog-icon-declined =
 calendar-dialog-icon-maybe =
   .alt = Maybe
 
+calendar-attendee-row-menu =
+  .aria-label = Guest options
+  .title = Guest options
+
+calendar-attendee-row-remove =
+  .aria-label = Remove guest
+  .title = Remove guest
+
 calendar-dialog-attendees-expand-icon =
   .alt = Show all guests
 
@@ -206,6 +214,8 @@ calendar-dialog-attachments-row-icon =
 
 calendar-dialog-attachments-label = Attachments
 
+calendar-event-add-attachment = Add attachments
+
 calendar-dialog-attachment-link-icon =
   .alt = Linked attachment
 
@@ -242,18 +252,28 @@ calendar-event-calendar-selector =
   .aria-label = Calendar
 
 calendar-event-save = Save
+# The status element announces Save and Delete progress and errors to screen readers.
 calendar-event-saving = Saving…
 calendar-event-save-failed = The event could not be saved. Try again.
 calendar-event-calendar-unavailable = This calendar does not accept new events. Select another calendar and try again.
-# The status element announces Save progress and errors to screen readers.
-# Keep this message empty to clear the previous status text when Save is idle.
-calendar-event-save-idle = { "" }
+calendar-event-deleting = Deleting…
+calendar-event-delete-failed = The event could not be deleted. Try again.
+calendar-event-delete-unavailable = The event could not be loaded. It may have been removed, or its calendar may be unavailable.
 
 calendar-event-availability-selector =
   .aria-label = Availability
 calendar-event-availability-default = Default
 calendar-event-availability-busy = Busy
 calendar-event-availability-free = Free
+
+calendar-event-privacy-selector =
+  .aria-label = Privacy
+
+calendar-event-privacy-public = Public
+
+calendar-event-privacy-datetime = Show date and time
+
+calendar-event-privacy-private = Private
 
 calendar-event-prompt-edit-header = Edit this event or all occurrences of this event?
 
@@ -349,3 +369,5 @@ calendar-event-guests-invited =
         [one] { $count } guest invited
        *[other] { $count } guests invited
     }
+
+calendar-event-create-edit-location-label = Location

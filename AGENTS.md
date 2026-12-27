@@ -10,6 +10,9 @@ codebase.
   code that these rules apply to.
 - The Firefox code is contained in all of the other subdirectories of the
   parent folder.
+- Thunderbird development tracks the latest Gecko engine from Firefox. For
+  JavaScript, HTML, CSS, and Web API support, use the Gecko version in the
+  parent Firefox checkout as the baseline.
 - The AGENTS.md file in the parent folder contains guidance for working with
   both the Firefox and Thunderbird code bases. However, there are additional
   rules and exceptions for Thunderbird that are described in this file.
@@ -17,6 +20,12 @@ codebase.
   Thunderbird guidance.
 - Completely ignore the 'suite' folder, unless work is specifically directed at
   it.
+
+## License Headers
+
+- Preserve the capital `You` in `You can obtain one` in standard MPL 2.0
+  license headers. Do not flag it as a typo. This applies to all MPL-licensed
+  files in the repository.
 
 ## Version Control
 
@@ -65,6 +74,10 @@ Do NOT use `../mach lint`, as that will fail.
 
 Utilize the skills available (e.g., `thunderbird-frontend-guidelines`, `writing-js-comments` , etc.)
 
+## Writing and Reviewing Back-end Code
+
+Utilize the skills available (e.g., `thunderbird-backend-guidelines`).
+
 ## Automated Tests
 
 There are multiple kinds of tests:
@@ -82,3 +95,17 @@ available.
 
 For writing, running, or reviewing frontend tests, use the
 `thunderbird-frontend-testing-guidelines` skill.
+
+## Committing
+
+### Commit message format:
+
+  ```
+  Bug XXXXXXX - Short description of change in plain words. r=<reviewer>
+
+  [optional additional description as necessary]
+  ```
+
+  The subject describes the fix for the bug's reported problem. Use the
+  `find-reviewer` skill for the reviewer; if none is found, leave
+  `r=<reviewer>` for the human to fill in. Never invent a reviewer or group.

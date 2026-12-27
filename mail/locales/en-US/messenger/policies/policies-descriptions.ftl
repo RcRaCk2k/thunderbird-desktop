@@ -33,6 +33,8 @@ policy-CaptivePortal = Enable or disable captive portal support.
 
 policy-CertificatesDescription = Add certificates or use built-in certificates.
 
+policy-CompressionDictionaryTransportEnabled = Enable or disable HTTP compression dictionaries.
+
 policy-Cookies = Allow or deny websites to set cookies.
 
 policy-DisableBuiltinPDFViewer = Disable PDF.js, the built-in PDF viewer in { -brand-short-name }.
@@ -98,6 +100,12 @@ policy-EnableTrackingProtection = Enable or disable Content Blocking and optiona
 
 # “lock” means that the user won’t be able to change this setting
 policy-EncryptedMediaExtensions = Enable or disable Encrypted Media Extensions and optionally lock it.
+
+policy-ExtensionInstallAllowlist = Extension IDs that are exempt from blocking all extensions with “*” in the extension install blocklist.
+
+policy-ExtensionInstallBlocklist = Extension IDs that can’t be installed. Use “*” to block all extensions.
+
+policy-ExtensionInstallForcelist = Extension IDs that are installed automatically and can’t be disabled or removed.
 
 # A “locked” extension can’t be disabled or removed by the user. This policy
 # takes 3 keys (“Install”, ”Uninstall”, ”Locked”), you can either keep them in

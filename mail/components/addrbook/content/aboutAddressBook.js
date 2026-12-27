@@ -1564,6 +1564,17 @@ var cardsPane = {
       for (const column of cardsPane.COLUMNS) {
         column.hidden = !columns.includes(column.id);
       }
+      cardsPane.COLUMNS.sort((a, b) => {
+        let aIndex = columns.indexOf(a.id);
+        if (aIndex == -1) {
+          aIndex = Infinity;
+        }
+        let bIndex = columns.indexOf(b.id);
+        if (bIndex == -1) {
+          bIndex = Infinity;
+        }
+        return aIndex - bIndex;
+      });
     }
 
     this.table.setColumns(cardsPane.COLUMNS);
@@ -1598,10 +1609,13 @@ var cardsPane = {
     this.table.addEventListener("columns-changed", this);
     this.table.addEventListener("sort-changed", this);
     this.table.addEventListener("column-resized", this);
+    this.table.addEventListener("restore-columns", this);
+    this.table.addEventListener("reorder-columns", this);
+    this.table.addEventListener("shift-column", this);
     this.cardsList.addEventListener("select", this);
     this.cardsList.addEventListener("keydown", this);
     this.cardsList.addEventListener("dblclick", this);
-    this.cardsList.addEventListener("dragstart", this);
+    this.table.body.addEventListener("dragstart", this);
     this.cardsList.addEventListener("contextmenu", this);
     this.cardsList.addEventListener("rowcountchange", () => {
       if (
@@ -1667,6 +1681,15 @@ var cardsPane = {
       case "column-resized":
         this._onColumnResized(event);
         break;
+      case "restore-columns":
+        this._onRestoreColumns(event);
+        break;
+      case "reorder-columns":
+        this._onReorderColumns(event);
+        break;
+      case "shift-column":
+        this._onShiftColumn(event);
+        break;
     }
   },
 
@@ -1679,6 +1702,11 @@ var cardsPane = {
     this.table.setColumnsWidths("addressBook", event);
   },
 
+  /**
+   * Trigger a sort change when the user clicks on the table header.
+   *
+   * @param {DOMEvent} event - The dom event bubbling from the resized action.
+   */
   _onSortChanged(event) {
     const { sortColumn, sortDirection } = this.cardsList.view;
     const column = event.detail.column;
@@ -1690,6 +1718,11 @@ var cardsPane = {
     );
   },
 
+  /**
+   * Update the list of visible columns based on the users' selection.
+   *
+   * @param {object} data - The detail object of the bubbled event.
+   */
   _onColumnsChanged(data) {
     const column = data.value;
     const checked = data.target.hasAttribute("checked");
@@ -1709,6 +1742,105 @@ var cardsPane = {
       "cards",
       "columns",
       cardsPane.COLUMNS.filter(c => !c.hidden)
+        .map(c => c.id)
+        .join(",")
+    );
+  },
+
+  /**
+   * Restore the default columns visibility and order and save the change.
+   */
+  _onRestoreColumns() {
+    for (const column of this.COLUMNS) {
+      column.hidden = [
+        "NickName",
+        "Title",
+        "Department",
+        "Organization",
+        "addrbook",
+      ].includes(column.id);
+    }
+    this.table.setColumns(this.COLUMNS);
+    this.cardsList.reset();
+    XULStoreUtils.removeValue("addressBook", "cards", "columns");
+    XULStoreUtils.removeValue("addressBook", "columns", "widths");
+  },
+
+  /**
+   * Update the order of columns based on the users' selection.
+   *
+   * @param {DOMEvent} event - The dom event bubbling from the reordering action.
+   */
+  _onReorderColumns(event) {
+    const data = event.detail;
+    this.COLUMNS = data.columns;
+    this.table.updateColumns(this.COLUMNS);
+    this.cardsList.reset();
+
+    XULStoreUtils.setValue(
+      "addressBook",
+      "cards",
+      "columns",
+      this.COLUMNS.filter(c => !c.hidden)
+        .map(c => c.id)
+        .join(",")
+    );
+  },
+
+  /**
+   * Shift the ordinal of a column by one based on the visible columns.
+   *
+   * @param {DOMEvent} event - The dom event bubbling from the reordering action.
+   */
+  _onShiftColumn(event) {
+    const data = event.detail;
+    const column = data.column;
+    const forward = data.forward;
+
+    const columnToShift = this.COLUMNS.find(c => c.id == column);
+    const currentPosition = this.COLUMNS.indexOf(columnToShift);
+
+    const delta = forward ? 1 : -1;
+    let newPosition = currentPosition + delta;
+    // Account for hidden columns to find the correct new position.
+    while (this.COLUMNS.at(newPosition).hidden) {
+      newPosition += delta;
+    }
+
+    // Get the column in the current new position before shuffling the array.
+    const destinationTH = document.getElementById(
+      this.COLUMNS.at(newPosition).id
+    );
+
+    this.COLUMNS.splice(
+      newPosition,
+      0,
+      this.COLUMNS.splice(currentPosition, 1)[0]
+    );
+
+    // Update the ordinal of the columns to reflect the new positions.
+    this.COLUMNS.forEach((col, index) => {
+      col.ordinal = index;
+    });
+
+    this.table.updateColumns(this.COLUMNS);
+    this.cardsList.reset();
+
+    // Swap the DOM elements.
+    const originalTH = document.getElementById(column);
+    if (forward) {
+      destinationTH.after(originalTH);
+    } else {
+      destinationTH.before(originalTH);
+    }
+    // Restore the focus so we can continue shifting if needed.
+    document.getElementById(`${column}Button`).focus();
+
+    XULStoreUtils.setValue(
+      "addressBook",
+      "cards",
+      "columns",
+      this.COLUMNS.filter(c => !c.hidden)
         .map(c => c.id)
         .join(",")
     );
@@ -4520,13 +4652,34 @@ var printHandler = {
       const photo = div.querySelector(".contact-photo");
       if (photo.src.startsWith("chrome:")) {
         photo.hidden = true;
+      } else if (photo.src.startsWith("file:")) {
+        // The print page is loaded in a content process, which can't read
+        // files from the profile.
+        try {
+          photo.src = await this._fileToDataURL(photo.src);
+        } catch (ex) {
+          console.error(ex);
+          photo.hidden = true;
+        }
       }
       await document.l10n.translateFragment(div);
       printDocument.body.appendChild(div);
     }
 
     const html = new XMLSerializer().serializeToString(printDocument);
-    this._printURL(URL.createObjectURL(new File([html], "text/html")));
+    // A blob URL created here has the system principal, and content processes
+    // can't read the data of those.
+    this._printURL("data:text/html;charset=utf-8," + encodeURIComponent(html));
+  },
+
+  async _fileToDataURL(url) {
+    const blob = await (await fetch(url)).blob();
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = () => reject(reader.error);
+      reader.readAsDataURL(blob);
+    });
   },
 
   async _printURL(url) {

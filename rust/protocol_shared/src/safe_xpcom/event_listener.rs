@@ -5,12 +5,9 @@
 use nserror::nsresult;
 use nsstring::nsCString;
 use thin_vec::ThinVec;
-use xpcom::interfaces::IGraphCalendarEventListener;
+use xpcom::{RefPtr, interfaces::IGraphCalendarEventListener};
 
-use crate::safe_xpcom::{SafeListener, SafeListenerWrapper};
-
-/// See [`SafeListenerWrapper`].
-pub type SafeGraphCalendarEventListener = SafeListenerWrapper<IGraphCalendarEventListener>;
+use crate::safe_xpcom::{SafeListener, SafeListenerWrapper, event_description::EventDescription};
 
 /// The data associated with a calendar event.
 pub struct CalendarEventData {
@@ -20,13 +17,14 @@ pub struct CalendarEventData {
     pub end_date_time: String,
     pub start_time_zone: String,
     pub end_time_zone: String,
+    pub is_all_day: bool,
+    pub attendee_email_addresses: Vec<String>,
+    pub attendee_common_names: Vec<String>,
+    pub attendee_response_statuses: Vec<String>,
+    pub attendee_types: Vec<String>,
+    pub description: RefPtr<EventDescription>,
     /// The display name of the event's location, or an empty string.
     pub location: String,
-    /// The event's body, or an empty string.
-    pub description: String,
-    /// Whether `description` is HTML rather than plain text.
-    pub description_is_html: bool,
-    pub is_all_day: bool,
     /// The Graph event type, e.g. `seriesMaster` or `exception`.
     pub event_type: String,
     /// For an occurrence or exception, the ID of its series master, or an
@@ -37,11 +35,10 @@ pub struct CalendarEventData {
     pub original_start: String,
     /// For a series master, the JSON of its recurrence, or an empty string.
     pub recurrence: String,
-    pub attendee_email_addresses: Vec<String>,
-    pub attendee_common_names: Vec<String>,
-    pub attendee_response_statuses: Vec<String>,
-    pub attendee_types: Vec<String>,
 }
+
+/// See [`SafeListenerWrapper`].
+pub type SafeGraphCalendarEventListener = SafeListenerWrapper<IGraphCalendarEventListener>;
 
 impl SafeGraphCalendarEventListener {
     /// Convert types and forward to [`IGraphCalendarEventListener::OnEventPresent`]`.
@@ -53,7 +50,6 @@ impl SafeGraphCalendarEventListener {
         let start_time_zone = nsCString::from(data.start_time_zone);
         let end_time_zone = nsCString::from(data.end_time_zone);
         let location = nsCString::from(data.location);
-        let description = nsCString::from(data.description);
         let event_type = nsCString::from(data.event_type);
         let series_master_id = nsCString::from(data.series_master_id);
         let original_start = nsCString::from(data.original_start);
@@ -62,6 +58,7 @@ impl SafeGraphCalendarEventListener {
         let attendee_common_names = into_xpcom_array(data.attendee_common_names);
         let attendee_response_statuses = into_xpcom_array(data.attendee_response_statuses);
         let attendee_types = into_xpcom_array(data.attendee_types);
+        let description = data.description.clone();
 
         // SAFETY: all types here are safe across the Rust/C++ boundary
         unsafe {
@@ -72,18 +69,17 @@ impl SafeGraphCalendarEventListener {
                 &raw const *end_date_time,
                 &raw const *start_time_zone,
                 &raw const *end_time_zone,
-                &raw const *location,
-                &raw const *description,
-                data.description_is_html,
                 data.is_all_day,
-                &raw const *event_type,
-                &raw const *series_master_id,
-                &raw const *original_start,
-                &raw const *recurrence,
                 &raw const attendee_email_addresses,
                 &raw const attendee_common_names,
                 &raw const attendee_response_statuses,
                 &raw const attendee_types,
+                description.coerce(),
+                &raw const *location,
+                &raw const *event_type,
+                &raw const *series_master_id,
+                &raw const *original_start,
+                &raw const *recurrence,
             )
         }
     }

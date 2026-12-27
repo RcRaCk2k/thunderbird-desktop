@@ -18,13 +18,11 @@ UNIFIED_SOURCES += [
     "morkCell.cpp",
     "morkCellObject.cpp",
     "morkCh.cpp",
-    "morkConfig.cpp",
     "morkCursor.cpp",
     "morkDeque.cpp",
     "morkEnv.cpp",
     "morkFactory.cpp",
     "morkFile.cpp",
-    "morkHandle.cpp",
     "morkIntMap.cpp",
     "morkMap.cpp",
     "morkNode.cpp",
@@ -33,7 +31,6 @@ UNIFIED_SOURCES += [
     "morkParser.cpp",
     "morkPool.cpp",
     "morkPortTableCursor.cpp",
-    "morkProbeMap.cpp",
     "morkRow.cpp",
     "morkRowCellCursor.cpp",
     "morkRowMap.cpp",
@@ -47,14 +44,10 @@ UNIFIED_SOURCES += [
     "morkTableRowCursor.cpp",
     "morkThumb.cpp",
     "morkWriter.cpp",
-    "morkYarn.cpp",
     "morkZone.cpp",
     "nsMorkFactory.cpp",
     "orkinHeap.cpp",
 ]
-
-if CONFIG["OS_ARCH"] == "WINNT":
-    UNIFIED_SOURCES += ["morkSearchRowCursor.cpp"]
 
 Library("mork")
 FINAL_LIBRARY = "mail"

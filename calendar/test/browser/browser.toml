@@ -1,6 +1,7 @@
 [DEFAULT]
 head = "head.js"
 prefs = [
+  "calendar.dialogs.new.enabled=false",
   "calendar.loglevel=All",
   "calendar.item.promptDelete=false",
   "calendar.timezone.local=UTC",
@@ -32,6 +33,8 @@ run-if = [
 ] # See bug 1806870.
 
 ["browser_calendarListReRegisterOrder.js"]
+
+["browser_calendarListReRegisterVisibility.js"]
 
 ["browser_calendarListTwoWindowOrder.js"]
 

@@ -12,8 +12,8 @@ use protocol_shared::{
         SafeExchangeAccountInfo, SafeExchangeFolderInfo, SafeExchangeFolderListener,
         SafeExchangeMessageCreateListener, SafeExchangeMessageFetchListener,
         SafeExchangeMessageSyncListener, SafeExchangeSimpleOperationListener, SafeUrlListener,
-        calendar_listener::SafeCalendarListener, event_listener::SafeGraphCalendarEventListener,
-        uri::SafeUri,
+        calendar_listener::SafeCalendarListener, event_description::EventDescription,
+        event_listener::SafeGraphCalendarEventListener, uri::SafeUri,
     },
     xpcom_io,
 };
@@ -26,8 +26,8 @@ use xpcom::{
         IExchangeAccountInfo, IExchangeClient, IExchangeFolderInfo, IExchangeFolderListener,
         IExchangeMessageCreateListener, IExchangeMessageFetchListener,
         IExchangeMessageSyncListener, IExchangeSimpleOperationListener,
-        IGraphCalendarDiscoveryListener, IGraphCalendarEventListener, nsIInputStream,
-        nsIMsgIncomingServer, nsIURI, nsIUrlListener,
+        IGraphCalendarDiscoveryListener, IGraphCalendarEventListener, IGraphEventDescription,
+        nsIInputStream, nsIMsgIncomingServer, nsIURI, nsIUrlListener,
     },
     xpcom_method,
 };
@@ -636,10 +636,12 @@ impl XpcomGraphBridge {
         start_timezone: *const nsACString,
         end_date_time: *const nsACString,
         end_timezone: *const nsACString,
-        location: *const nsACString,
-        description: *const nsACString,
-        description_is_html: bool,
         is_all_day: bool,
+        description: *const IGraphEventDescription,
+        attendee_email_addresses: *const ThinVec<nsCString>,
+        attendee_common_names: *const ThinVec<nsCString>,
+        attendee_types: *const ThinVec<nsCString>,
+        location: *const nsACString,
         listener: *const IExchangeSimpleOperationListener
     ));
     #[allow(clippy::too_many_arguments)]
@@ -651,10 +653,12 @@ impl XpcomGraphBridge {
         start_timezone: &nsACString,
         end_date_time: &nsACString,
         end_timezone: &nsACString,
-        location: &nsACString,
-        description: &nsACString,
-        description_is_html: bool,
         is_all_day: bool,
+        description: &IGraphEventDescription,
+        attendee_email_addresses: &ThinVec<nsCString>,
+        attendee_common_names: &ThinVec<nsCString>,
+        attendee_types: &ThinVec<nsCString>,
+        location: &nsACString,
         listener: &IExchangeSimpleOperationListener,
     ) -> Result<(), nsresult> {
         let client = self.client.clone();
@@ -666,15 +670,30 @@ impl XpcomGraphBridge {
             start_timezone: start_timezone.to_string(),
             end_date_time: end_date_time.to_string(),
             end_timezone: end_timezone.to_string(),
-            location: location.to_string(),
-            description: description.to_string(),
-            description_is_html,
             is_all_day,
+            description: EventDescription::from_xpcom(description)?,
+            location: location.to_string(),
         };
 
         moz_task::spawn_local(
             "create_calendar_event",
-            client.create_calendar_event(calendar_id.to_string(), fields, listener),
+            client.create_calendar_event(
+                calendar_id.to_string(),
+                fields,
+                attendee_email_addresses
+                    .iter()
+                    .map(|s| s.to_utf8().into_owned())
+                    .collect(),
+                attendee_common_names
+                    .iter()
+                    .map(|s| s.to_utf8().into_owned())
+                    .collect(),
+                attendee_types
+                    .iter()
+                    .map(|s| s.to_utf8().into_owned())
+                    .collect(),
+                listener,
+            ),
         )
         .detach();
 
@@ -689,10 +708,9 @@ impl XpcomGraphBridge {
         start_timezone: *const nsACString,
         end_date_time: *const nsACString,
         end_timezone: *const nsACString,
-        location: *const nsACString,
-        description: *const nsACString,
-        description_is_html: bool,
         is_all_day: bool,
+        description: *const IGraphEventDescription,
+        location: *const nsACString,
         listener: *const IExchangeSimpleOperationListener
     ));
     #[allow(clippy::too_many_arguments)]
@@ -705,10 +723,9 @@ impl XpcomGraphBridge {
         start_timezone: &nsACString,
         end_date_time: &nsACString,
         end_timezone: &nsACString,
-        location: &nsACString,
-        description: &nsACString,
-        description_is_html: bool,
         is_all_day: bool,
+        description: &IGraphEventDescription,
+        location: &nsACString,
         listener: &IExchangeSimpleOperationListener,
     ) -> Result<(), nsresult> {
         let client = self.client.clone();
@@ -720,10 +737,9 @@ impl XpcomGraphBridge {
             start_timezone: start_timezone.to_string(),
             end_date_time: end_date_time.to_string(),
             end_timezone: end_timezone.to_string(),
-            location: location.to_string(),
-            description: description.to_string(),
-            description_is_html,
             is_all_day,
+            description: EventDescription::from_xpcom(description)?,
+            location: location.to_string(),
         };
 
         moz_task::spawn_local(

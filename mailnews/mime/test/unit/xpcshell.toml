@@ -37,6 +37,10 @@ tags = [
   "smime",
 ]
 
+["test_multipart_related_cid.js"]
+
+["test_multipart_related_location.js"]
+
 ["test_multipart_related_start.js"]
 
 ["test_multipart_related_svg.js"]
@@ -60,6 +64,9 @@ tags = [
 ["test_quoteDepth.js"]
 
 ["test_rfc822_body.js"]
+
+["test_smime_cert_email_identity.js"]
+tags = ["smime"]
 
 ["test_smime_decrypt.js"]
 tags = [

@@ -17,7 +17,7 @@
   <meta charset="utf-8" />
   <meta
     http-equiv="Content-Security-Policy"
-    content="default-src chrome:; script-src chrome: about: moz-src: 'unsafe-inline'; style-src about: 'unsafe-inline'; img-src moz-icon: chrome: moz-src: data:;"
+    content="default-src chrome:; script-src chrome: about: moz-src: 'unsafe-inline'; style-src about: 'unsafe-inline'; img-src moz-icon: chrome: moz-src: data: blob:;"
   />
 
   <link rel="icon" href="chrome://messenger/skin/icons/new/compact/folder.svg" />
@@ -28,6 +28,7 @@
   <link rel="stylesheet" href="chrome://messenger/skin/containers.css" />
   <link rel="stylesheet" href="chrome://messenger/skin/colors.css" />
   <link rel="stylesheet" href="chrome://messenger/skin/shadows.css" />
+  <link rel="stylesheet" href="chrome://messenger/skin/spacings.css" />
   <link rel="stylesheet" href="chrome://messenger/skin/folderColors.css" />
   <link rel="stylesheet" href="chrome://messenger/skin/folderMenus.css" />
   <link rel="stylesheet" href="chrome://messenger/skin/shared/quickFilterBar.css" />
@@ -47,7 +48,6 @@
   <script defer="defer" src="chrome://communicator/content/utilityOverlay.js"></script>
   <script defer="defer" src="chrome://messenger/content/junkCommands.js"></script>
   <script defer="defer" src="chrome://messenger/content/mail-offline.js"></script>
-  <script defer="defer" src="chrome://messenger/content/msgViewNavigation.js"></script>
   <script defer="defer" src="chrome://messenger/content/quickFilterBar.js"></script>
   <script type="module" src="chrome://messenger/content/pane-splitter.mjs"></script>
   <script type="module" src="chrome://messenger/content/tree-listbox.mjs"></script>
@@ -60,6 +60,7 @@
   <script type="module" src="chrome://messenger/content/message-pane.mjs"></script>
   <script defer="defer" src="chrome://messenger/content/mailContext.js"></script>
   <script defer="defer" src="chrome://messenger/content/mailCommon.js"></script>
+  <script type="module" src="chrome://messenger/content/mailTabNavigation.mjs"></script>
   <script defer="defer" src="chrome://messenger/content/about3Pane.js"></script>
 </head>
 <body id="paneLayout" is="pane-layout" class="layout-classic">
@@ -131,13 +132,9 @@
            role="region"
            aria-live="off">
         <h2 id="threadPaneFolderName" class="list-header-title"></h2>
-        <div id="threadPaneFolderCountContainer">
-          <span id="threadPaneFolderCount"
-                class="thread-pane-count-info"
-                hidden="hidden"></span>
-          <span id="threadPaneSelectedCount"
-                class="thread-pane-count-info"
-                hidden="hidden"></span>
+        <div id="threadPaneFolderCountContainer" class="thread-pane-count-info">
+          <span id="threadPaneFolderCount" hidden="hidden"></span>
+          <span id="threadPaneSelectedCount" hidden="hidden"></span>
         </div>
       </div>
       <div class="list-header-bar-container-end">

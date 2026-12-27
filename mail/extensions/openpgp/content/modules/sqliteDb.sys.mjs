@@ -13,7 +13,7 @@ ChromeUtils.defineESModuleGetters(lazy, {
 });
 ChromeUtils.defineLazyGetter(lazy, "log", () => {
   return console.createInstance({
-    prefix: "openpgp",
+    logModule: "openpgp",
     maxLogLevel: "Warn",
     maxLogLevelPref: "openpgp.loglevel",
   });
@@ -400,11 +400,11 @@ export var PgpSqliteDb2 = {
   },
 
   async acceptAsPersonalKey(fingerprint) {
-    this.updateAcceptance(fingerprint, null, "personal");
+    await this.updateAcceptance(fingerprint, null, "personal");
   },
 
   async deletePersonalKeyAcceptance(fingerprint) {
-    this.deleteAcceptance(fingerprint);
+    await this.deleteAcceptance(fingerprint);
   },
 
   async isAcceptedAsPersonalKey(fingerprint) {

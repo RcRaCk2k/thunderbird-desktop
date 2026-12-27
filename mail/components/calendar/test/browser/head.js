@@ -30,6 +30,12 @@ const { CalAlarm } = ChromeUtils.importESModule(
 const { CalAttachment } = ChromeUtils.importESModule(
   "resource:///modules/CalAttachment.sys.mjs"
 );
+const CALENDAR_EVENT_CREATE_EDIT_SELECTORS_MODULE_URI =
+  "moz-src:///comm/mail/components/calendar/content/state/calendar-event-create-edit-selectors.mjs";
+const CalendarEventCreateEditSelectors = ChromeUtils.importESModule(
+  CALENDAR_EVENT_CREATE_EDIT_SELECTORS_MODULE_URI,
+  { global: "current" }
+);
 
 const { weekView } = CalendarTestUtils;
 const SCREEN_MARGIN = 10;
@@ -148,6 +154,8 @@ function createCalendar({
  *   event repeats by, if it does.
  * @param {string} [options.location] - Location of the event. Only set if not
  *  falsy.
+ * @param {string} [options.privacy] - Privacy of the event. Only set if not
+ *  falsy.
  * @param {string} [options.description=""] - Description for the event.
  * @param {string} [options.descriptionHTML] - HTML version of the
  *   description. Overrides description if truthy.
@@ -167,6 +175,7 @@ async function createEvent({
   repeats = false,
   rrule = "RRULE:FREQ=DAILY;COUNT=30",
   location,
+  privacy,
   description = "",
   descriptionHTML,
   alarms = [],
@@ -223,6 +232,10 @@ async function createEvent({
     event.setProperty("LOCATION", location);
   }
 
+  if (privacy) {
+    event.setProperty("CLASS", privacy);
+  }
+
   for (const attachmentLocation of attachments) {
     const attachment = new CalAttachment();
     attachment.uri = Services.io.newURI(attachmentLocation);
@@ -264,6 +277,28 @@ function resetCalendarEventCreateDraft(dialog, calendar, overrides) {
     end: snapshot(end),
     ...overrides,
   });
+}
+
+/**
+ * Closes the dialog and waits for it to lose its `open` attribute.
+ * Returns immediately if the dialog is already closed.
+ *
+ * @param {CalendarEventCreateEditDialog} element - The create/edit dialog.
+ */
+async function closeDialog(element) {
+  if (!element.open) {
+    return;
+  }
+  element.close();
+  await BrowserTestUtils.waitForMutationCondition(
+    element,
+    {
+      attributes: true,
+      attributeFilter: ["open"],
+    },
+    () => !element.open,
+    { msg: "Waiting for the create/edit dialog to close" }
+  );
 }
 
 /**
@@ -667,4 +702,48 @@ function createAlarmFromDuration(offset) {
   alarm.offset = cal.createDuration(offset);
 
   return alarm;
+}
+
+/**
+ * Returns a selector result from the store in the dialog's document.
+ *
+ * @param {HTMLDialogElement} dialog - The dialog whose state to read.
+ * @param {string} selectorName - The name of the session selector to call.
+ * @returns {*} The selected value.
+ */
+function selectEventState(dialog, selectorName) {
+  const dialogWindow = dialog.documentGlobal;
+  const redux =
+    dialogWindow === window
+      ? ChromeUtils.importESModule(
+          "moz-src:///comm/mail/base/content/state/store.mjs",
+          { global: "current" }
+        ).store
+      : dialogWindow.ReduxTestUtils;
+
+  const state = redux.getState();
+
+  return CalendarEventCreateEditSelectors[selectorName](
+    state,
+    dialog.calendarEventSessionKey
+  );
+}
+
+/**
+ * Checks a selector result in the dialog's test fixture.
+ *
+ * @param {HTMLDialogElement} dialog - The dialog in the content-tab fixture.
+ * @param {string} selectorName - The exported selector name.
+ * @param {*} expected - The expected result.
+ * @param {string} message - The expected behavior.
+ * @returns {Promise<void>} Resolves after the assertion runs.
+ */
+function assertEventState(dialog, selectorName, expected, message) {
+  return dialog.documentGlobal.ReduxTestUtils.assertSelector(
+    CALENDAR_EVENT_CREATE_EDIT_SELECTORS_MODULE_URI,
+    selectorName,
+    expected,
+    message,
+    dialog.calendarEventSessionKey
+  );
 }

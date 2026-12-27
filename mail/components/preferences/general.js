@@ -79,9 +79,6 @@ Preferences.addAll([
   { id: "mailnews.start_page.enabled", type: "bool" },
   { id: "mailnews.start_page.url", type: "string" },
   { id: "mail.accounthub.manualconfig.enabled", type: "bool" },
-  { id: "general.autoScroll", type: "bool" },
-  { id: "general.smoothScroll", type: "bool" },
-  { id: "widget.gtk.overlay-scrollbars.enabled", type: "bool", inverted: true },
   { id: "mail.fixed_width_messages", type: "bool" },
   { id: "mail.inline_attachments", type: "bool" },
   { id: "mail.quoted_style", type: "int" },
@@ -99,8 +96,6 @@ Preferences.addAll([
   { id: "mailnews.labels.color.5", type: "string" },
   { id: "mail.addressDisplayFormat", type: "int" },
   { id: "mail.showCondensedAddresses", type: "bool" },
-  { id: "mail.dark-reader.enabled", type: "bool" },
-  { id: "mail.dark-reader.show-toggle", type: "bool" },
   { id: "mailnews.mark_message_read.auto", type: "bool" },
   { id: "mailnews.mark_message_read.delay", type: "bool" },
   { id: "mailnews.mark_message_read.delay.interval", type: "int" },
@@ -112,7 +107,6 @@ Preferences.addAll([
   { id: "browser.cache.disk.capacity", type: "int" },
   { id: "browser.cache.disk.smart_size.enabled", inverted: true, type: "bool" },
   { id: "privacy.clearOnShutdown.cache", type: "bool" },
-  { id: "layers.acceleration.disabled", type: "bool", inverted: true },
   { id: "layout.css.always_underline_links", type: "bool" },
   { id: "searchintegration.enable", type: "bool" },
   { id: "mail.folder_widget.recent_sort_order", type: "int" },
@@ -880,7 +874,7 @@ var gGeneralPane = {
     const osprefs = Cc["@mozilla.org/intl/ospreferences;1"].getService(
       Ci.mozIOSPreferences
     );
-    const appLocale = Services.locale.appLocalesAsBCP47[0];
+    const appLocale = Services.locale.appLocales[0];
     const rsLocale = osprefs.regionalPrefsLocales[0];
     const appLocaleRadio = document.getElementById("appLocale");
     const rsLocaleRadio = document.getElementById("rsLocale");
@@ -927,9 +921,7 @@ var gGeneralPane = {
   },
 
   initPrimaryMessengerLanguageUI() {
-    gGeneralPane.updatePrimaryMessengerLanguageUI(
-      Services.locale.appLocaleAsBCP47
-    );
+    gGeneralPane.updatePrimaryMessengerLanguageUI(Services.locale.appLocale);
   },
 
   /**
@@ -1042,8 +1034,8 @@ var gGeneralPane = {
    * @returns {"locales-match" | "requires-restart" | "live-reload"}
    */
   getLanguageSwitchTransitionType(newLocales) {
-    const { appLocalesAsBCP47 } = Services.locale;
-    if (appLocalesAsBCP47.join(",") === newLocales.join(",")) {
+    const { appLocales } = Services.locale;
+    if (appLocales.join(",") === newLocales.join(",")) {
       // The selected locales match, the order matters.
       return "locales-match";
     }
@@ -1051,7 +1043,7 @@ var gGeneralPane = {
     if (Services.prefs.getBoolPref("intl.multilingual.liveReload")) {
       if (
         gGeneralPane.getLocaleDirection(newLocales[0]) !==
-          gGeneralPane.getLocaleDirection(appLocalesAsBCP47[0]) &&
+          gGeneralPane.getLocaleDirection(appLocales[0]) &&
         !Services.prefs.getBoolPref("intl.multilingual.liveReloadBidirectional")
       ) {
         // Bug 1750852: The directionality of the text changed, which requires a restart
@@ -1085,14 +1077,14 @@ var gGeneralPane = {
         Services.locale.requestedLocales = selected;
 
         gGeneralPane.updatePrimaryMessengerLanguageUI(
-          Services.locale.appLocaleAsBCP47
+          Services.locale.appLocale
         );
         gGeneralPane.hideConfirmLanguageChangeMessageBar();
         break;
       case "locales-match":
         // They matched, so we can reset the UI.
         gGeneralPane.updatePrimaryMessengerLanguageUI(
-          Services.locale.appLocaleAsBCP47
+          Services.locale.appLocale
         );
         gGeneralPane.hideConfirmLanguageChangeMessageBar();
         break;
@@ -1203,7 +1195,7 @@ var gGeneralPane = {
 
     if (locale == "search") {
       return;
-    } else if (locale == Services.locale.appLocaleAsBCP47) {
+    } else if (locale == Services.locale.appLocale) {
       this.hideConfirmLanguageChangeMessageBar();
       return;
     }
@@ -1221,14 +1213,14 @@ var gGeneralPane = {
       case "live-reload":
         Services.locale.requestedLocales = newLocales;
         gGeneralPane.updatePrimaryMessengerLanguageUI(
-          Services.locale.appLocaleAsBCP47
+          Services.locale.appLocale
         );
         gGeneralPane.hideConfirmLanguageChangeMessageBar();
         break;
       case "locales-match":
         // They matched, so we can reset the UI.
         gGeneralPane.updatePrimaryMessengerLanguageUI(
-          Services.locale.appLocaleAsBCP47
+          Services.locale.appLocale
         );
         gGeneralPane.hideConfirmLanguageChangeMessageBar();
         break;
@@ -1480,18 +1472,6 @@ var gGeneralPane = {
    */
   updateDefaultStore(storeID) {
     Services.prefs.setCharPref("mail.serverDefaultStoreContractID", storeID);
-  },
-
-  /**
-   * When the user toggles the layers.acceleration.disabled pref,
-   * sync its new value to the gfx.direct2d.disabled pref too.
-   * Note that layers.acceleration.disabled is inverted.
-   */
-  updateHardwareAcceleration() {
-    if (AppConstants.platform == "win") {
-      const preference = Preferences.get("layers.acceleration.disabled");
-      Services.prefs.setBoolPref("gfx.direct2d.disabled", !preference.value);
-    }
   },
 
   _minUpdatePrefDisableTime: 1000,
@@ -2854,10 +2834,6 @@ Preferences.get("mailnews.mark_message_read.delay").on(
 Preferences.get("mail.prompt_purge_threshold").on(
   "change",
   gGeneralPane.updateCompactOptions
-);
-Preferences.get("layers.acceleration.disabled").on(
-  "change",
-  gGeneralPane.updateHardwareAcceleration
 );
 if (AppConstants.platform == "win") {
   Preferences.get("mail.closeToTray").on(

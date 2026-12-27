@@ -4,9 +4,8 @@
 
 /* import-globals-from ../head.js */
 
-const { GraphCalendarEvent, GraphCalendarAttendee, EmailAddress } = ChromeUtils.importESModule(
-  "resource://testing-common/mailnews/GraphTypes.sys.mjs"
-);
+const { GraphCalendarEvent, GraphCalendarAttendee, EmailAddress, GraphCalendarBody } =
+  ChromeUtils.importESModule("resource://testing-common/mailnews/GraphTypes.sys.mjs");
 
 let graphServer;
 let incomingServer;
@@ -33,7 +32,8 @@ function generateEvents(calendarId, count) {
       `subject ${index}`,
       { dateTime: "2039-01-01T01:00:00.0000000" },
       { dateTime: "2039-01-01T02:00:00.0000000" },
-      [attendee]
+      [attendee],
+      new GraphCalendarBody(`description ${index}`, "html")
     );
 
     graphServer.addCalendarEvent(calendarId, event);
@@ -76,6 +76,9 @@ add_task(async function testEventBatchingGraphMem() {
 add_task(async function testSyncChangesWithClientGraphMem() {
   await testMemoryCalendar(testSyncChangesWithClient);
 });
+add_task(async function testSyncAllDayEventsWithClientGraphMem() {
+  await testMemoryCalendar(testSyncAllDayEvents);
+});
 
 // Test local storage-backed calendar.
 
@@ -96,6 +99,9 @@ add_task(async function testEventBatchingGraphCached() {
 });
 add_task(async function testSyncChangesWithClientGraphCached() {
   await testCachedCalendar(testSyncChangesWithClient);
+});
+add_task(async function testSyncAllDayEventsWithClientGraphMem() {
+  await testCachedCalendar(testSyncAllDayEvents);
 });
 add_task(async function testPersistanceGraphCached() {
   await testPersistence(graphServer);
@@ -398,6 +404,11 @@ async function testSyncChangesWithClient(server, calendar) {
     events.map(e => e.subject),
     "events should have been created with expected titles"
   );
+  Assert.deepEqual(
+    items1.map(e => e.descriptionHTML),
+    events.map(e => e.body.content),
+    "events should have been created with expected descriptions"
+  );
 
   const graphCal = getGraphCalendar(calendar);
   Assert.ok(graphCal.syncStateToken, "the sync token should have been recorded");
@@ -441,6 +452,35 @@ async function testSyncChangesWithClient(server, calendar) {
     syncStateToken,
     "the sync token should differ from the previous one"
   );
+}
+
+/**
+ * Test that all day events are synced correctly.
+ */
+async function testSyncAllDayEvents(server, calendar) {
+  server.clearItems();
+
+  const items = generateEvents(calendar.id, 2);
+
+  for (const item of items) {
+    item.isAllDay = true;
+  }
+
+  await refreshAndCheck(calendar);
+
+  const retrievedItems = await calendar.getItemsAsArray(
+    Ci.calICalendar.ITEM_FILTER_TYPE_ALL,
+    0,
+    null,
+    null
+  );
+  Assert.equal(retrievedItems.length, items.length, "Should have two all day items.");
+  for (const retrievedItem of retrievedItems) {
+    Assert.ok(
+      retrievedItem.startDate.isDate,
+      "Start date for all day event should refer to a full day (isDate flag is true)"
+    );
+  }
 }
 
 /**

@@ -12,7 +12,7 @@ import { graphRecurrenceToRule, onDayOf } from "resource:///modules/GraphRecurre
 const lazy = {};
 ChromeUtils.defineLazyGetter(lazy, "log", () => {
   return console.createInstance({
-    prefix: "calendar",
+    logModule: "calendar",
     maxLogLevel: "Warn",
     maxLogLevelPref: "calendar.loglevel",
   });
@@ -24,10 +24,11 @@ ChromeUtils.defineLazyGetter(lazy, "log", () => {
  * @param {string} value - The Graph `dateTime` value.
  * @param {string} timeZone - A time zone recognized by the calendar time zone
  *   service, such as a Windows or IANA identifier.
+ * @param {boolean} isAllDay - Whether or not the event is an all day event.
  * @returns {calIDateTime} The parsed date and time.
  * @throws {Components.Exception} If the date or time zone is unsupported.
  */
-function graphDateTime(value, timeZone) {
+function graphDateTime(value, timeZone, isAllDay) {
   const zone = cal.timezoneService.getTimezone(timeZone);
   // Accept YYYY-MM-DDTHH:mm:ss, optional fractional seconds, and an optional
   // Z or numeric offset. The parser drops fractional seconds.
@@ -39,8 +40,14 @@ function graphDateTime(value, timeZone) {
   }
   const date = cal.dtz.fromRFC3339(value, zone);
   if (!date) {
-    throw new Components.Exception("Invalid Graph date", Cr.NS_ERROR_INVALID_ARG);
+    throw new Components.Exception(`Invalid Graph date: ${value}`, Cr.NS_ERROR_INVALID_ARG);
   }
+
+  date.isDate = isAllDay;
+  if (date.isDate) {
+    date.timezone = cal.dtz.floating;
+  }
+
   return date;
 }
 
@@ -91,9 +98,8 @@ function toGraphDateTime(date) {
  * (after the IDs).
  *
  * @param {calIItemBase} item
- * @returns {Array} title, start, start time zone, end, end time zone,
- *   location, description, whether the description is HTML, and whether the
- *   item is all-day.
+ * @returns {Array} title, start, start time zone, end, end time zone, whether
+ *   the item is all-day, and the description.
  */
 function graphEventFields(item) {
   const start = toGraphDateTime(item.startDate);
@@ -109,11 +115,58 @@ function graphEventFields(item) {
     start.timeZone,
     end.dateTime,
     end.timeZone,
-    item.getProperty("LOCATION") ?? "",
-    description,
-    hasHtml,
     item.startDate.isDate,
+    new GraphEventDescription(
+      description,
+      hasHtml
+        ? Ci.IGraphEventDescription.ContentTypeHTML
+        : Ci.IGraphEventDescription.ContentTypeText
+    ),
   ];
+}
+
+/**
+ * Collect the attendee arguments of `IGraphCalendarClient.createCalendarEvent()`.
+ *
+ * @param {calIAttendee[]} attendees
+ * @returns {Array<string[]>} email addresses, common names and types.
+ */
+function graphAttendeeFields(attendees) {
+  return [
+    attendees.map(attendee => cal.email.removeMailTo(attendee.id)),
+    attendees.map(attendee => attendee.commonName || ""),
+    attendees.map(attendee => mapAttendeeRole(attendee.role)),
+  ];
+}
+
+/**
+ * Make sure that both the start and the end of an all-day event are dates, and
+ * that it lasts at least one day.
+ *
+ * @param {calIItemBase} item - A mutable item.
+ */
+function normalizeAllDay(item) {
+  if (!item.startDate.isDate && !item.endDate.isDate) {
+    return;
+  }
+  const startDate = item.startDate.clone();
+  const endDate = item.endDate.clone();
+  // Setting isDate automatically sets H:M:S to 0:0:0.
+  startDate.isDate = endDate.isDate = true;
+  if (endDate.compare(startDate) <= 0) {
+    endDate.resetTo(
+      startDate.year,
+      startDate.month,
+      startDate.day + 1,
+      0,
+      0,
+      0,
+      startDate.timezone
+    );
+    endDate.isDate = true;
+  }
+  item.startDate = startDate;
+  item.endDate = endDate;
 }
 
 /**
@@ -125,18 +178,14 @@ function graphEventFields(item) {
  */
 function applyEventDetails(event, details) {
   event.title = details.title;
-  event.startDate = graphDateTime(details.startDateTime, details.startTimeZone);
-  event.endDate = graphDateTime(details.endDateTime, details.endTimeZone);
-  if (details.isAllDay) {
-    event.startDate = toAllDayDate(event.startDate);
-    event.endDate = toAllDayDate(event.endDate);
-  }
+  event.startDate = graphDateTime(details.startDateTime, details.startTimeZone, details.isAllDay);
+  event.endDate = graphDateTime(details.endDateTime, details.endTimeZone, details.isAllDay);
 
   event.setProperty("LOCATION", details.location || null);
-  if (details.descriptionIsHtml) {
-    event.descriptionHTML = details.description || null;
+  if (details.description.contentType == Ci.IGraphEventDescription.ContentTypeHTML) {
+    event.descriptionHTML = details.description.content || null;
   } else {
-    event.descriptionText = details.description || null;
+    event.descriptionText = details.description.content || null;
   }
 
   const { attendeeEmailAddresses, attendeeCommonNames, attendeeResponseStatuses, attendeeTypes } =
@@ -200,6 +249,47 @@ const SYNC_TOKEN_METADATA_KEY = "graph-sync-state-token-v3";
  * Metadata keys of sync state tokens from earlier property selections.
  */
 const OBSOLETE_SYNC_TOKEN_METADATA_KEYS = ["graph-sync-state-token", "graph-sync-state-token-v2"];
+
+/**
+ * The description/body of an event in a Graph calendar.
+ *
+ * This class is used to synchronize changes that originated locally and are
+ * shared with a `GraphCalendar` in the form of `calIItemBase` objects.
+ */
+class GraphEventDescription {
+  QueryInterface = ChromeUtils.generateQI(["IGraphEventDescription"]);
+
+  #content;
+
+  #contentType;
+
+  /**
+   * @param {string} content
+   * @param {number} contentType - One of the `ContentType*` constants of
+   *   `IGraphEventDescription`.
+   */
+  constructor(content, contentType) {
+    this.#content = content;
+    this.#contentType = contentType;
+  }
+
+  /**
+   * The string representation of the event description.
+   *
+   * @type {string}
+   * @readonly
+   */
+  get content() {
+    return this.#content;
+  }
+
+  /**
+   * The description's content type.
+   */
+  get contentType() {
+    return this.#contentType;
+  }
+}
 
 /**
  * GraphCalendar class implementing calICalendar
@@ -395,6 +485,26 @@ export class GraphCalendar extends cal.provider.BaseClass {
   }
 
   /**
+   * Get the attendees of a new item that the server should know about.
+   *
+   * The server makes the user the organizer of any event it creates, and
+   * invites the attendees in the user's name. That must not happen for the
+   * meetings of someone else, e.g. when accepting an invitation received by
+   * email or importing an event.
+   *
+   * @param {calIItemBase} item
+   * @returns {calIAttendee[]}
+   */
+  #invitableAttendees(item) {
+    const organizerId = item.organizer?.id?.toLowerCase();
+    const ownIds = [this.getProperty("organizerId"), `mailto:${this.username}`];
+    if (organizerId && !ownIds.some(id => id?.toLowerCase() == organizerId)) {
+      return [];
+    }
+    return item.getAttendees();
+  }
+
+  /**
    * Add an item to the calendar.
    *
    * @param {calIItemBase} item - Item to add
@@ -407,7 +517,8 @@ export class GraphCalendar extends cal.provider.BaseClass {
   /**
    * Adopt an item (without cloning).
    *
-   * The item is created on the server, which assigns its ID.
+   * The item is created on the server, which assigns its ID and sends
+   * invitations to the attendees.
    *
    * @param {calIItemBase} item - Item to adopt
    * @returns {Promise<calIItemBase>}
@@ -417,10 +528,17 @@ export class GraphCalendar extends cal.provider.BaseClass {
     this._cachedAdoptItemCallback = null;
 
     const localId = item.id;
-    let newItem;
+    const newItem = item.isMutable ? item : item.clone();
     try {
+      normalizeAllDay(newItem);
       const listener = new GraphOperationListener();
-      this.#getClient().createCalendarEvent(this.id, ...graphEventFields(item), listener);
+      this.#getClient().createCalendarEvent(
+        this.id,
+        ...graphEventFields(newItem),
+        ...graphAttendeeFields(this.#invitableAttendees(newItem)),
+        newItem.getProperty("LOCATION") ?? "",
+        listener
+      );
       const newIds = await listener.promise;
       if (newIds.length != 1) {
         throw new Components.Exception(
@@ -428,7 +546,6 @@ export class GraphCalendar extends cal.provider.BaseClass {
           Cr.NS_ERROR_UNEXPECTED
         );
       }
-      newItem = item.isMutable ? item : item.clone();
       newItem.id = newIds[0];
     } catch (error) {
       await cacheCallback?.(
@@ -481,11 +598,13 @@ export class GraphCalendar extends cal.provider.BaseClass {
           Cr.NS_ERROR_INVALID_ARG
         );
       }
+      normalizeAllDay(modifiedItem);
       const listener = new GraphOperationListener();
       this.#getClient().updateCalendarEvent(
         this.id,
         modifiedItem.id,
         ...graphEventFields(modifiedItem),
+        modifiedItem.getProperty("LOCATION") ?? "",
         listener
       );
       await listener.promise;
@@ -725,20 +844,12 @@ class EventSyncListener extends cal.data.OperationGroup {
    * @param {string} endDateTime
    * @param {string} startTimeZone
    * @param {string} endTimeZone
-   * @param {string} location - Display name of the location, or empty.
-   * @param {string} description - The event body, or empty.
-   * @param {boolean} descriptionIsHtml - Whether `description` is HTML.
    * @param {boolean} isAllDay
-   * @param {string} eventType - The Graph event type.
-   * @param {string} seriesMasterId - For an exception, the ID of its series.
-   * @param {string} originalStart - For an exception, the start of the
-   *   occurrence it replaces.
-   * @param {string} recurrence - For a series master, the JSON of its
-   *   recurrence, or empty.
    * @param {string[]} attendeeEmailAddresses
    * @param {string[]} attendeeCommonNames
    * @param {string[]} attendeeResponseStatuses
    * @param {string[]} attendeeTypes
+   * @param {IGraphEventDescription} description
    */
   onEventPresent(
     id,
@@ -747,18 +858,17 @@ class EventSyncListener extends cal.data.OperationGroup {
     endDateTime,
     startTimeZone,
     endTimeZone,
-    location,
-    description,
-    descriptionIsHtml,
     isAllDay,
-    eventType,
-    seriesMasterId,
-    originalStart,
-    recurrence,
     attendeeEmailAddresses,
     attendeeCommonNames,
     attendeeResponseStatuses,
-    attendeeTypes
+    attendeeTypes,
+    description,
+    location,
+    eventType,
+    seriesMasterId,
+    originalStart,
+    recurrence
   ) {
     const details = {
       title,
@@ -768,7 +878,6 @@ class EventSyncListener extends cal.data.OperationGroup {
       endTimeZone,
       location,
       description,
-      descriptionIsHtml,
       isAllDay,
       attendeeEmailAddresses,
       attendeeCommonNames,
@@ -1107,5 +1216,23 @@ function mapGraphType(graphType) {
       return "OPT-PARTICIPANT";
     default:
       return "NON-PARTICIPANT";
+  }
+}
+
+/**
+ * Map from calIAttendee role strings to Graph API attendee type strings.
+ *
+ * @param {string} attendeeRole
+ * @returns {string}
+ */
+function mapAttendeeRole(attendeeRole) {
+  switch (attendeeRole) {
+    case "REQ-PARTICIPANT":
+    case "CHAIR":
+      return "required";
+    case "OPT-PARTICIPANT":
+      return "optional";
+    default:
+      return "resource";
   }
 }

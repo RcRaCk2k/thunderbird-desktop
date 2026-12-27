@@ -327,8 +327,7 @@ char* nsMsgLineStreamBuffer::ReadNextLine(nsIInputStream* aInputStream,
         startOfLine[aNumBytesInLine - 1] == '\r')
       aNumBytesInLine--;  // Remove the CR in a CRLF sequence.
 
-    // PR_CALLOC zeros out the allocated line
-    char* newLine = (char*)PR_CALLOC(
+    char* newLine = (char*)PR_MALLOC(
         aNumBytesInLine + (addLineTerminator ? MSG_LINEBREAK_LEN : 0) + 1);
     if (!newLine) {
       aNumBytesInLine = 0;
@@ -341,11 +340,14 @@ char* nsMsgLineStreamBuffer::ReadNextLine(nsIInputStream* aInputStream,
            aNumBytesInLine);  // copy the string into the new line buffer
     // The buffer keeps NULs as they were received, so that TakeUnreadData()
     // can hand them on, but a line must not contain any.
-    std::replace(newLine, newLine + aNumBytesInLine, '\0', ' ');
+    if (memchr(newLine, '\0', aNumBytesInLine)) {
+      std::replace(newLine, newLine + aNumBytesInLine, '\0', ' ');
+    }
     if (addLineTerminator) {
       memcpy(newLine + aNumBytesInLine, MSG_LINEBREAK, MSG_LINEBREAK_LEN);
       aNumBytesInLine += MSG_LINEBREAK_LEN;
     }
+    newLine[aNumBytesInLine] = '\0';
 
     if (m_eatCRLFs)
       endOfLine += 1;  // advance past LF or CR if we haven't already done so...
@@ -374,4 +376,44 @@ bool nsMsgLineStreamBuffer::NextLineAvailable() {
 void nsMsgLineStreamBuffer::TakeUnreadData(nsACString& aData) {
   aData.Assign(m_dataBuffer + m_startPos, m_numBytesInBuffer);
   ClearBuffer();
+}
+
+nsresult nsMsgLineStreamBuffer::PeekBufferedData(nsIInputStream* aInputStream,
+                                                 const char*& aData,
+                                                 uint32_t& aLength) {
+  aData = nullptr;
+  aLength = 0;
+  if (m_numBytesInBuffer > 0) {
+    aData = m_dataBuffer + m_startPos;
+    aLength = m_numBytesInBuffer;
+    return NS_OK;
+  }
+  if (!aInputStream) {
+    return NS_OK;
+  }
+  m_startPos = 0;
+  uint32_t numBytesCopied = 0;
+  nsresult rv =
+      aInputStream->Read(m_dataBuffer, m_dataBufferSize - 1, &numBytesCopied);
+  if (NS_FAILED(rv)) {
+    if (rv == NS_BASE_STREAM_WOULD_BLOCK) {
+      return NS_OK;
+    }
+    return rv;
+  }
+  m_numBytesInBuffer = numBytesCopied;
+  m_dataBuffer[numBytesCopied] = '\0';
+  aData = m_dataBuffer;
+  aLength = m_numBytesInBuffer;
+  return NS_OK;
+}
+
+void nsMsgLineStreamBuffer::ConsumeBytes(uint32_t aCount) {
+  MOZ_ASSERT(aCount <= m_numBytesInBuffer);
+  m_numBytesInBuffer -= aCount;
+  if (m_numBytesInBuffer) {
+    m_startPos += aCount;
+  } else {
+    m_startPos = 0;
+  }
 }

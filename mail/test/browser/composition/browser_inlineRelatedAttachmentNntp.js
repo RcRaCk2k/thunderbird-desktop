@@ -17,7 +17,10 @@ const { ServerTestUtils } = ChromeUtils.importESModule(
 
 const {
   close_compose_window,
+  compose_window_ready,
+  get_msg_source,
   open_compose_from_draft,
+  open_compose_new_mail,
   open_compose_with_edit_as_new,
   open_compose_with_forward,
   save_compose_message,
@@ -35,6 +38,9 @@ const {
 );
 const { wait_for_notification_to_show } = ChromeUtils.importESModule(
   "resource://testing-common/mail/NotificationBoxHelpers.sys.mjs"
+);
+const { promise_new_window } = ChromeUtils.importESModule(
+  "resource://testing-common/mail/WindowHelpers.sys.mjs"
 );
 
 const GROUP = "test.inlinerelated";
@@ -129,7 +135,7 @@ add_task(async function test_forward_keeps_inline_related_attachment() {
   await be_in_folder(newsFolder);
   const msg = await select_click_row(0, AccessibilityUtils);
   await assert_selected_and_displayed(window, msg);
-  checkPreviewImage();
+  await checkPreviewImage();
 
   const cwc = await open_compose_with_forward();
   await waitForEmbeddedImage(cwc);
@@ -148,23 +154,130 @@ add_task(async function test_forward_keeps_inline_related_attachment() {
     "mail-notification-top",
     "draftMsgContent"
   );
-  checkPreviewImage();
+  await checkPreviewImage();
 
   const reopenedCwc = await open_compose_from_draft();
   await waitForEmbeddedImage(reopenedCwc);
   await close_compose_window(reopenedCwc);
 });
 
-function checkPreviewImage() {
-  const messageDoc =
-    get_about_message().document.getElementById("messagepane").contentDocument;
-  const imgElement = messageDoc.getElementById("embeddedImage");
-  Assert.ok(!!imgElement, "img element should be in preview display.");
-  Assert.greater(imgElement.naturalWidth, 0, "img element should have width.");
-  Assert.greater(
-    imgElement.naturalHeight,
-    0,
-    "img element should have height."
+/**
+ * Test that nntp: links and images are not replaced by the article they point
+ * to, unless the user asked for the source to be attached.
+ */
+add_task(async function test_nntp_url_not_attached() {
+  const articleUrl = `nntp://test.test:119/${GROUP}/1`;
+  const source = await saveDraftWithHTML(
+    "nntp not attached",
+    `<a href="${articleUrl}">link</a><img src="${articleUrl}" alt="">`
+  );
+  Assert.ok(
+    source.includes(articleUrl),
+    "the nntp: URL should be sent as it is"
+  );
+  Assert.ok(
+    !source.includes("Test with Embedded Image"),
+    "the article should not be attached"
+  );
+});
+
+add_task(async function test_nntp_url_attached_on_request() {
+  const articleUrl = `nntp://test.test:119/${GROUP}/1`;
+  const source = await saveDraftWithHTML(
+    "nntp attached",
+    `<a href="${articleUrl}" moz-do-not-send="false">link</a>`
+  );
+  Assert.ok(
+    source.includes("Test with Embedded Image"),
+    "the article should be attached"
+  );
+});
+
+/**
+ * Test that an nntp: link in the html-body of a mailto: URL is not replaced by
+ * the article it points to, even when it asks for its source to be attached.
+ */
+add_task(async function test_mailto_html_body_nntp_url_not_attached() {
+  const articleUrl = `nntp://test.test:119/${GROUP}/1`;
+  for (const attrs of ["", ` moz-do-not-send="false"`]) {
+    const label = attrs.trim() || "no attribute";
+    const subject = `mailto nntp ${label}`;
+    const html = `<p>Please confirm.</p><a href="${articleUrl}"${attrs}></a>`;
+    const composePromise = promise_new_window("msgcompose");
+    MailServices.compose.OpenComposeWindowWithURI(
+      null,
+      Services.io.newURI(
+        `mailto:attacker@example.invalid?subject=${encodeURIComponent(
+          subject
+        )}&html-body=${encodeURIComponent(html)}`
+      )
+    );
+    const cwc = await compose_window_ready(composePromise);
+    const link = await TestUtils.waitForCondition(
+      () =>
+        cwc.document
+          .getElementById("messageEditor")
+          .contentDocument.querySelector("a[href^='nntp:']"),
+      "the nntp: link should be in the editor"
+    );
+    Assert.equal(
+      link.getAttribute("moz-do-not-send"),
+      "true",
+      `the nntp: link should be tagged as not to be sent (${label})`
+    );
+    const source = await saveDraft(cwc, subject);
+    Assert.ok(
+      source.includes(articleUrl),
+      `the nntp: URL should be sent as it is (${label})`
+    );
+    Assert.ok(
+      !source.includes("Test with Embedded Image"),
+      `the article should not be attached (${label})`
+    );
+  }
+});
+
+async function saveDraftWithHTML(subject, html) {
+  const cwc = await open_compose_new_mail();
+  cwc.document.getElementById("msgSubject").value = subject;
+  const editor = cwc.document.getElementById("messageEditor");
+  editor.focus();
+  editor.contentDocument.execCommand("insertHTML", false, html);
+  return saveDraft(cwc, subject);
+}
+
+async function saveDraft(cwc, subject) {
+  await save_compose_message(cwc);
+  await close_compose_window(cwc);
+
+  let draftMsg;
+  await TestUtils.waitForCondition(() => {
+    draftMsg = [...draftsFolder.messages].find(m => m.subject == subject);
+    return draftMsg;
+  }, "draft should be saved");
+  const source = await get_msg_source(draftMsg);
+  draftsFolder.deleteMessages([draftMsg], null, true, false, null, false);
+  return source;
+}
+
+async function checkPreviewImage() {
+  await SpecialPowers.spawn(
+    get_about_message().getMessagePaneBrowser(),
+    [],
+    function () {
+      const imgElement = content.document.getElementById("embeddedImage");
+      Assert.ok(!!imgElement, "img element should be in preview display.");
+      Assert.greater(
+        imgElement.naturalWidth,
+        0,
+        "img element should have width."
+      );
+      Assert.greater(
+        imgElement.naturalHeight,
+        0,
+        "img element should have height."
+      );
+    }
   );
 }
 

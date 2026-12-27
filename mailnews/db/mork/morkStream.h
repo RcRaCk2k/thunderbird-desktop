@@ -107,7 +107,6 @@ class morkStream /*d*/ : public morkFile { /* from Mithril's AgStream class */
   mork_size mStream_BufSize;  // requested buf size (fixed by min and max)
   mork_pos mStream_BufPos;    // logical position of byte at mStream_Buf
   mork_bool mStream_Dirty;    // does the buffer need to be flushed?
-  mork_bool mStream_HitEof;   // has eof been reached? (only frozen streams)
 
   // { ===== begin morkNode interface =====
  public:  // morkNode virtual methods
@@ -124,11 +123,6 @@ class morkStream /*d*/ : public morkFile { /* from Mithril's AgStream class */
  private:  // copying is not allowed
   morkStream(const morkStream& other);
   morkStream& operator=(const morkStream& other);
-
- public:  // dynamic type identification
-  mork_bool IsStream() const {
-    return IsNode() && mNode_Derived == morkDerived_kStream;
-  }
   // } ===== end morkNode methods =====
 
  public:  // typing
@@ -136,17 +130,6 @@ class morkStream /*d*/ : public morkFile { /* from Mithril's AgStream class */
 
   // ````` ````` ````` `````   ````` ````` ````` `````
  public:  // virtual morkFile methods
-  NS_IMETHOD Steal(nsIMdbEnv* ev, nsIMdbFile* ioThief) override;
-  // Steal: tell this file to close any associated i/o stream in the file
-  // system, because the file ioThief intends to reopen the file in order
-  // to provide the MDB implementation with more exotic file access than is
-  // offered by the nsIMdbFile alone.  Presumably the thief knows enough
-  // from Path() in order to know which file to reopen.  If Steal() is
-  // successful, this file should probably delegate all future calls to
-  // the nsIMdbFile interface down to the thief files, so that even after
-  // the file has been stolen, it can still be read, written, or forcibly
-  // closed (by a call to CloseMdbObject()).
-
   NS_IMETHOD BecomeTrunk(nsIMdbEnv* ev) override;
   // If this file is a file version branch created by calling AcquireBud(),
   // BecomeTrunk() causes this file's content to replace the original
@@ -170,7 +153,7 @@ class morkStream /*d*/ : public morkFile { /* from Mithril's AgStream class */
   // Note that AcquireBud() is an illegal operation on readonly files.
 
   virtual mork_pos Length(morkEnv* ev) const override;  // eof
-  NS_IMETHOD Tell(nsIMdbEnv* ev, mork_pos* aOutPos) const override;
+  nsresult Tell(nsIMdbEnv* ev, mork_pos* aOutPos) const;
   NS_IMETHOD Read(nsIMdbEnv* ev, void* outBuf, mork_size inSize,
                   mork_size* aOutCount) override;
   NS_IMETHOD Seek(nsIMdbEnv* ev, mork_pos inPos, mork_pos* aOutPos) override;
@@ -193,20 +176,8 @@ class morkStream /*d*/ : public morkFile { /* from Mithril's AgStream class */
   void NewCantWriteSourceError(morkEnv* ev) const;
   void NewPosBeyondEofError(morkEnv* ev) const;
 
-  nsIMdbFile* GetStreamContentFile() const { return mStream_ContentFile; }
-  mork_size GetStreamBufferSize() const { return mStream_BufSize; }
-
   mork_size PutIndent(morkEnv* ev, mork_count inDepth);
   // PutIndent() puts a linebreak, and then
-  // "indents" by inDepth, and returns the line length after indentation.
-
-  mork_size PutByteThenIndent(morkEnv* ev, int inByte, mork_count inDepth);
-  // PutByteThenIndent() puts the byte, then a linebreak, and then
-  // "indents" by inDepth, and returns the line length after indentation.
-
-  mork_size PutStringThenIndent(morkEnv* ev, const char* inString,
-                                mork_count inDepth);
-  // PutStringThenIndent() puts the string, then a linebreak, and then
   // "indents" by inDepth, and returns the line length after indentation.
 
   mork_size PutString(morkEnv* ev, const char* inString);
@@ -242,10 +213,6 @@ class morkStream /*d*/ : public morkFile { /* from Mithril's AgStream class */
   mork_size PutLineBreak(morkEnv* ev);
 
  public:  // typesafe refcounting inlines calling inherited morkNode methods
-  static void SlotWeakStream(morkStream* me, morkEnv* ev, morkStream** ioSlot) {
-    morkNode::SlotWeakNode((morkNode*)me, ev, (morkNode**)ioSlot);
-  }
-
   static void SlotStrongStream(morkStream* me, morkEnv* ev,
                                morkStream** ioSlot) {
     morkNode::SlotStrongNode((morkNode*)me, ev, (morkNode**)ioSlot);

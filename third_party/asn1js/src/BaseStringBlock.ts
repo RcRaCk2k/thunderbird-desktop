@@ -1,13 +1,19 @@
-import { BaseBlock, BaseBlockParams } from "./BaseBlock";
-import { IStringConvertible } from "./types";
+import { BaseBlock, type BaseBlockParams } from "./BaseBlock";
+import type { IStringConvertible } from "./types";
 import { EMPTY_STRING } from "./internals/constants";
-import { LocalStringValueBlock, LocalStringValueBlockJson, LocalStringValueBlockParams } from "./internals/LocalStringValueBlock";
+import type { LocalStringValueBlock, LocalStringValueBlockJson, LocalStringValueBlockParams } from "./internals/LocalStringValueBlock";
+import type { FromBerContext } from "./parser";
+import { checkPrimitiveEncoding } from "./der";
+import { report } from "./internals/der";
 
-export interface BaseStringBlockParams extends BaseBlockParams, LocalStringValueBlockParams { }
+export interface BaseStringBlockParams extends BaseBlockParams, LocalStringValueBlockParams {}
 export type BaseStringBlockJson = LocalStringValueBlockJson;
 
-export abstract class BaseStringBlock<T extends LocalStringValueBlock = LocalStringValueBlock, J extends BaseStringBlockJson = BaseStringBlockJson> extends BaseBlock<T, J> implements IStringConvertible {
-
+// eslint-disable-next-line @stylistic/max-len
+export abstract class BaseStringBlock<T extends LocalStringValueBlock = LocalStringValueBlock, J extends BaseStringBlockJson = BaseStringBlockJson>
+  extends BaseBlock<T, J>
+  implements IStringConvertible
+{
   public static override NAME = "BaseStringBlock";
 
   /**
@@ -17,6 +23,7 @@ export abstract class BaseStringBlock<T extends LocalStringValueBlock = LocalStr
   public getValue(): string {
     return this.valueBlock.value;
   }
+
   /**
    * String value
    * @param value String value
@@ -26,10 +33,7 @@ export abstract class BaseStringBlock<T extends LocalStringValueBlock = LocalStr
     this.valueBlock.value = value;
   }
 
-  constructor({
-    value = EMPTY_STRING,
-    ...parameters
-  }: BaseStringBlockParams = {}, stringValueBlockType: new () => T) {
+  constructor({ value = EMPTY_STRING, ...parameters }: BaseStringBlockParams = {}, stringValueBlockType: new () => T) {
     super(parameters, stringValueBlockType);
 
     if (value) {
@@ -37,26 +41,49 @@ export abstract class BaseStringBlock<T extends LocalStringValueBlock = LocalStr
     }
   }
 
-  public override fromBER(inputBuffer: ArrayBuffer | Uint8Array, inputOffset: number, inputLength: number): number {
-    const resultOffset = this.valueBlock.fromBER(inputBuffer, inputOffset, (this.lenBlock.isIndefiniteForm) ? inputLength : this.lenBlock.length);
+  public override fromBER(inputBuffer: ArrayBuffer | Uint8Array, inputOffset: number, inputLength: number, context?: FromBerContext): number {
+    this.error = EMPTY_STRING;
+    const resultOffset = this.valueBlock.fromBER(inputBuffer, inputOffset, this.lenBlock.isIndefiniteForm ? inputLength : this.lenBlock.length, context);
     if (resultOffset === -1) {
       this.error = this.valueBlock.error;
 
       return resultOffset;
     }
 
+    const valueError = this.checkValue(this.valueBlock.valueHexView, context);
+    if (valueError) {
+      this.error = valueError;
+
+      return -1;
+    }
+
     this.fromBuffer(this.valueBlock.valueHexView);
+    if (context?.encodingRules === "DER" && this.error) {
+      return -1;
+    }
 
-    if (!this.idBlock.error.length)
-      this.blockLength += this.idBlock.blockLength;
+    if (!this.idBlock.error.length) this.blockLength += this.idBlock.blockLength;
 
-    if (!this.lenBlock.error.length)
-      this.blockLength += this.lenBlock.blockLength;
+    if (!this.lenBlock.error.length) this.blockLength += this.lenBlock.blockLength;
 
-    if (!this.valueBlock.error.length)
-      this.blockLength += this.valueBlock.blockLength;
+    if (!this.valueBlock.error.length) this.blockLength += this.valueBlock.blockLength;
 
     return resultOffset;
+  }
+
+  /**
+   * Validates the raw value bytes before they are decoded
+   * @param view Value bytes read from BER
+   * @param context Parser state, including the requested encoding rules
+   * @returns Error message, or an empty string if the value is valid
+   */
+  protected checkValue(view: Uint8Array, context?: FromBerContext): string {
+    if (context?.encodingRules === "DER") {
+      const issue = checkPrimitiveEncoding(this.idBlock.tagNumber, this.idBlock.isConstructed, view);
+      if (issue) return report(context, issue);
+    }
+
+    return EMPTY_STRING;
   }
 
   /**
@@ -70,5 +97,4 @@ export abstract class BaseStringBlock<T extends LocalStringValueBlock = LocalStr
   protected override onAsciiEncoding(): string {
     return `${(this.constructor as typeof BaseStringBlock).NAME} : '${this.valueBlock.value}'`;
   }
-
 }

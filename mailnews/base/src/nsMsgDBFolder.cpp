@@ -1734,52 +1734,51 @@ nsMsgDBFolder::MatchOrChangeFilterDestination(nsIMsgFolder* newFolder,
   NS_ENSURE_SUCCESS(rv, rv);
 
   nsCString newUri;
+  bool disable = false;
   if (newFolder)  // for matching uri's this will be null
   {
     rv = newFolder->GetURI(newUri);
     NS_ENSURE_SUCCESS(rv, rv);
+    disable = IsMoveIntoTrash(this, newFolder);
   }
 
-  nsCOMPtr<nsIMsgFilterList> filterList;
   nsCOMPtr<nsIMsgAccountManager> accountMgr =
       mozilla::components::AccountManager::Service();
   nsTArray<RefPtr<nsIMsgIncomingServer>> allServers;
   rv = accountMgr->GetAllServers(allServers);
   NS_ENSURE_SUCCESS(rv, rv);
 
+  nsresult filterUpdateStatus = NS_OK;
   for (auto server : allServers) {
-    if (server) {
-      bool canHaveFilters;
-      rv = server->GetCanHaveFilters(&canHaveFilters);
-      if (NS_SUCCEEDED(rv) && canHaveFilters) {
-        // update the filterlist to match the new folder name
-        rv = server->GetFilterList(getter_AddRefs(filterList));
-        if (NS_SUCCEEDED(rv) && filterList) {
-          bool match;
-          rv = filterList->MatchOrChangeFilterTarget(oldUri, newUri,
-                                                     caseInsensitive, &match);
-          if (NS_SUCCEEDED(rv) && match) {
-            *found = true;
-            if (newFolder && !newUri.IsEmpty())
-              rv = filterList->SaveToDefaultFile();
-          }
+    bool canHaveFilters = false;
+    if (!server || NS_FAILED(server->GetCanHaveFilters(&canHaveFilters)) ||
+        !canHaveFilters) {
+      continue;
+    }
+    // Update the active and the editable filter list. Skip a list that the
+    // server cannot load, because it has no filters to update.
+    for (bool editable : {false, true}) {
+      nsCOMPtr<nsIMsgFilterList> filterList;
+      rv = editable ? server->GetEditableFilterList(getter_AddRefs(filterList))
+                    : server->GetFilterList(getter_AddRefs(filterList));
+      if (NS_FAILED(rv) || !filterList) {
+        continue;
+      }
+      bool match = false;
+      rv = filterList->MatchOrChangeFilterTarget(
+          oldUri, newUri, caseInsensitive, disable, &match);
+      if (NS_SUCCEEDED(rv) && match) {
+        *found = true;
+        if (newFolder && !newUri.IsEmpty()) {
+          rv = filterList->SaveToDefaultFile();
         }
-        // update the editable filterlist to match the new folder name
-        rv = server->GetEditableFilterList(getter_AddRefs(filterList));
-        if (NS_SUCCEEDED(rv) && filterList) {
-          bool match;
-          rv = filterList->MatchOrChangeFilterTarget(oldUri, newUri,
-                                                     caseInsensitive, &match);
-          if (NS_SUCCEEDED(rv) && match) {
-            *found = true;
-            if (newFolder && !newUri.IsEmpty())
-              rv = filterList->SaveToDefaultFile();
-          }
-        }
+      }
+      if (NS_FAILED(rv) && NS_SUCCEEDED(filterUpdateStatus)) {
+        filterUpdateStatus = rv;
       }
     }
   }
-  return rv;
+  return filterUpdateStatus;
 }
 
 NS_IMETHODIMP
@@ -2661,8 +2660,8 @@ NS_IMETHODIMP nsMsgDBFolder::InitWithFolderId(uint64_t folderId) {
       mozilla::mailnews::DatabaseCore::GetInstanceForService();
   mozilla::mailnews::FolderDatabase& folderDB(dbCore->FolderDB());
 
-  uint64_t parentId = MOZ_TRY(folderDB.GetFolderParent(folderId));
-  mIsServer = (parentId == 0);
+  Maybe<uint64_t> parentId = MOZ_TRY(folderDB.GetFolderParent(folderId));
+  mIsServer = parentId.isNothing();
   mIsServerIsValid = true;
   mName = MOZ_TRY(folderDB.GetFolderName(folderId));
   mFlags = MOZ_TRY(folderDB.GetFolderFlags(folderId));
@@ -2702,12 +2701,12 @@ NS_IMETHODIMP nsMsgDBFolder::InitWithFolderId(uint64_t folderId) {
   NS_ENSURE_SUCCESS(rv, rv);
   mURI.Append(Substring(path, path.FindChar('/')));
 
-  nsCOMPtr<nsIURI> uri;
-  MOZ_TRY(NS_NewURI(getter_AddRefs(uri), mURI));
-  nsAutoCString scheme;
-  uri->GetScheme(scheme);
-  MOZ_TRY(NS_MutateURI(uri).SetScheme(scheme + "-message"_ns).Finalize(uri));
-  uri->GetSpec(mBaseMessageURI);
+  // Ideally, this would be done by converting mURI to an nsIURI, then mutating
+  // the scheme. But that normalises the hostname, and we haven't done that in
+  // the past, so things would break.
+  int32_t colon = mURI.FindChar(':');
+  mBaseMessageURI.Assign(mURI);
+  mBaseMessageURI.Replace(colon, 0, "-message");
 
   mHaveParsedURI = true;
   mInitializedFromCache = true;
@@ -2734,7 +2733,7 @@ NS_IMETHODIMP nsMsgDBFolder::InitWithFolderId(uint64_t folderId) {
   nsCString contractId = MOZ_TRY(GetFolderContractId(mURI));
 
   nsTArray<uint64_t> subFolderIds =
-      MOZ_TRY(folderDB.GetFolderChildren(folderId));
+      MOZ_TRY(folderDB.GetFolderChildren(Some(folderId)));
   for (auto subFolderId : subFolderIds) {
     nsCOMPtr<nsIMsgFolder> msgFolder = do_CreateInstance(contractId.get(), &rv);
     NS_ENSURE_SUCCESS(rv, rv);
@@ -3478,10 +3477,13 @@ NS_IMETHODIMP nsMsgDBFolder::AddSubfolder(const nsACString& name,
     mozilla::mailnews::FolderDatabase& folderDB(dbCore->FolderDB());
 
     // FolderDatabase might already have an entry? Unclear...
-    uint64_t subFolderId =
-        MOZ_TRY(folderDB.GetFolderChildNamed(mFolderId, actualName));
-    if (subFolderId == 0) {
-      rv = folderDB.InsertFolder(mFolderId, actualName, &subFolderId);
+    mozilla::Maybe<uint64_t> subFolderId =
+        MOZ_TRY(folderDB.GetFolderChildNamed(Some(mFolderId), actualName));
+    uint64_t subFolderFinalId;
+    if (subFolderId) {
+      subFolderFinalId = subFolderId.value();
+    } else {
+      rv = folderDB.InsertFolder(mFolderId, actualName, &subFolderFinalId);
       NS_ENSURE_SUCCESS(rv, rv);
     }
 
@@ -3489,7 +3491,7 @@ NS_IMETHODIMP nsMsgDBFolder::AddSubfolder(const nsACString& name,
     folder = do_CreateInstance(contractId.get(), &rv);
     NS_ENSURE_SUCCESS(rv, rv);
 
-    rv = folder->InitWithFolderId(subFolderId);
+    rv = folder->InitWithFolderId(subFolderFinalId);
     NS_ENSURE_SUCCESS(rv, rv);
 
     folder->SetParent(this);
@@ -4224,6 +4226,27 @@ NS_IMETHODIMP nsMsgDBFolder::IsSpecialFolder(uint32_t aFlags,
     // and not a SENT folder
     *aIsSpecial = !((aFlags & nsMsgFolderFlags::SentMail) &&
                     (mFlags & nsMsgFolderFlags::Inbox));
+  }
+  return NS_OK;
+}
+
+NS_IMETHODIMP nsMsgDBFolder::GetNearestFlags(uint32_t flags,
+                                             uint32_t* nearestFlags) {
+  NS_ENSURE_ARG_POINTER(nearestFlags);
+  *nearestFlags = 0;
+  nsCOMPtr<nsIMsgFolder> folder = static_cast<nsIMsgFolder*>(this);
+  while (folder) {
+    uint32_t folderFlags = 0;
+    nsresult rv = folder->GetFlags(&folderFlags);
+    NS_ENSURE_SUCCESS(rv, rv);
+    if (folderFlags & flags) {
+      *nearestFlags = folderFlags & flags;
+      return NS_OK;
+    }
+    nsCOMPtr<nsIMsgFolder> parent;
+    rv = folder->GetParent(getter_AddRefs(parent));
+    NS_ENSURE_SUCCESS(rv, rv);
+    folder = parent.forget();
   }
   return NS_OK;
 }

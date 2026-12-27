@@ -55,9 +55,6 @@ class nsMsgDBService final : public nsIMsgDBService {
   void EnsureCached(nsMsgDatabase* pMessageDB) {
     if (!m_dbCache.Contains(pMessageDB)) m_dbCache.AppendElement(pMessageDB);
   }
-  void RemoveFromCache(nsMsgDatabase* pMessageDB) {
-    m_dbCache.RemoveElement(pMessageDB);
-  }
 
  protected:
   ~nsMsgDBService();
@@ -113,6 +110,7 @@ class nsMsgDatabase : public nsIMsgDatabase {
    */
   nsresult Open(nsMsgDBService* aDBService, nsIFile* aFolderName, bool aCreate,
                 bool aLeaveInvalidDB);
+  bool IsKeyNew(nsMsgKey aKey) const { return m_newSet.ContainsSorted(aKey); }
   virtual nsresult IsHeaderRead(nsIMsgDBHdr* hdr, bool* pRead);
   virtual nsresult MarkHdrRead(nsIMsgDBHdr* msgHdr, bool bRead,
                                nsIDBChangeListener* instigator);
@@ -302,7 +300,8 @@ class nsMsgDatabase : public nsIMsgDatabase {
   nsCOMPtr<nsIMdbThumb> m_thumb;
 
   nsCOMPtr<nsIFile> m_dbFile;
-  nsTArray<nsMsgKey> m_newSet;  // new messages since last open.
+  // New messages since last open, in ascending key order.
+  nsTArray<nsMsgKey> m_newSet;
   bool m_mdbTokensInitialized;
   nsTObserverArray<nsCOMPtr<nsIDBChangeListener>> m_ChangeListeners;
   mdb_token m_hdrRowScopeToken;

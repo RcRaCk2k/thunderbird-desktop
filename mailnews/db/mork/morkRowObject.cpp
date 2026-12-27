@@ -64,7 +64,7 @@ morkRowObject::~morkRowObject()  // assert CloseRowObject() executed earlier
 morkRowObject::morkRowObject(morkEnv* ev, const morkUsage& inUsage,
                              nsIMdbHeap* ioHeap, morkRow* ioRow,
                              morkStore* ioStore)
-    : morkObject(ev, inUsage, ioHeap, morkColor_kNone, (morkHandle*)0),
+    : morkObject(ev, inUsage, ioHeap, morkColor_kNone),
       mRowObject_Row(0),
       mRowObject_Store(0) {
   if (ev->Good()) {
@@ -84,16 +84,6 @@ NS_IMPL_ISUPPORTS_INHERITED(morkRowObject, morkObject, nsIMdbRow)
 
 // { ----- begin attribute methods -----
 NS_IMETHODIMP
-morkRowObject::GetSeed(nsIMdbEnv* mev, mdb_seed* outSeed) {
-  nsresult outErr = NS_OK;
-  morkEnv* ev = morkEnv::FromMdbEnv(mev);
-  if (ev) {
-    *outSeed = (mdb_seed)mRowObject_Row->mRow_Seed;
-    outErr = ev->AsErr();
-  }
-  return outErr;
-}
-NS_IMETHODIMP
 morkRowObject::GetCount(nsIMdbEnv* mev, mdb_count* outCount) {
   nsresult outErr = NS_OK;
   morkEnv* ev = morkEnv::FromMdbEnv(mev);
@@ -103,38 +93,7 @@ morkRowObject::GetCount(nsIMdbEnv* mev, mdb_count* outCount) {
   }
   return outErr;
 }
-
-NS_IMETHODIMP
-morkRowObject::GetPort(nsIMdbEnv* mev, nsIMdbPort** acqPort) {
-  nsresult outErr = NS_OK;
-  nsIMdbPort* outPort = 0;
-  morkEnv* ev = morkEnv::FromMdbEnv(mev);
-  if (ev) {
-    morkRowSpace* rowSpace = mRowObject_Row->mRow_Space;
-    if (rowSpace && rowSpace->mSpace_Store) {
-      morkStore* store = mRowObject_Row->GetRowSpaceStore(ev);
-      if (store) outPort = store->AcquireStoreHandle(ev);
-    } else
-      ev->NilPointerError();
-
-    outErr = ev->AsErr();
-  }
-  if (acqPort) *acqPort = outPort;
-
-  return outErr;
-}
 // } ----- end attribute methods -----
-
-// { ----- begin cursor methods -----
-NS_IMETHODIMP
-morkRowObject::GetCursor(  // make a cursor starting iter at inMemberPos
-    nsIMdbEnv* mev,        // context
-    mdb_pos inMemberPos,   // zero-based ordinal pos of member in collection
-    nsIMdbCursor** acqCursor) {
-  return this->GetRowCellCursor(mev, inMemberPos,
-                                (nsIMdbRowCellCursor**)acqCursor);
-}
-// } ----- end cursor methods -----
 
 // { ----- begin ID methods -----
 NS_IMETHODIMP
@@ -154,23 +113,7 @@ morkRowObject::GetOid(nsIMdbEnv* mev, mdbOid* outOid) {
   *outOid = mRowObject_Row->mRow_Oid;
   return ev->AsErr();
 }
-
-NS_IMETHODIMP
-morkRowObject::BecomeContent(nsIMdbEnv* mev, const mdbOid* inOid) {
-  NS_ASSERTION(false, "not implemented");
-  return NS_ERROR_NOT_IMPLEMENTED;
-  // remember row->MaybeDirtySpaceStoreAndRow();
-}
 // } ----- end ID methods -----
-
-// { ----- begin activity dropping methods -----
-NS_IMETHODIMP
-morkRowObject::DropActivity(  // tell collection usage no longer expected
-    nsIMdbEnv* mev) {
-  NS_ASSERTION(false, "not implemented");
-  return NS_ERROR_NOT_IMPLEMENTED;
-}
-// } ----- end activity dropping methods -----
 
 // } ===== end nsIMdbCollection methods =====
 
@@ -197,7 +140,6 @@ morkRowObject::GetRowCellCursor(  // make a cursor starting iteration at
     morkRowCellCursor* cursor = mRowObject_Row->NewRowCellCursor(ev, inPos);
     if (cursor) {
       if (ev->Good()) {
-        cursor->mCursor_Seed = (mork_seed)inPos;
         outCursor = cursor;
         NS_ADDREF(cursor);
       }
@@ -254,69 +196,6 @@ morkRowObject::CutAllColumns(  // remove all columns from the row
 
 // { ----- begin cell methods -----
 NS_IMETHODIMP
-morkRowObject::NewCell(   // get cell for specified column, or add new one
-    nsIMdbEnv* mev,       // context
-    mdb_column inColumn,  // column to add
-    nsIMdbCell** acqCell) {
-  nsresult outErr = NS_OK;
-  morkEnv* ev = morkEnv::FromMdbEnv(mev);
-  if (ev) {
-    GetCell(mev, inColumn, acqCell);
-    if (!*acqCell) {
-      if (mRowObject_Store) {
-        mdbYarn yarn;  // to pass empty yarn into morkRowObject::AddColumn()
-        yarn.mYarn_Buf = 0;
-        yarn.mYarn_Fill = 0;
-        yarn.mYarn_Size = 0;
-        yarn.mYarn_More = 0;
-        yarn.mYarn_Form = 0;
-        yarn.mYarn_Grow = 0;
-        AddColumn(ev, inColumn, &yarn);
-        GetCell(mev, inColumn, acqCell);
-      }
-    }
-
-    outErr = ev->AsErr();
-  }
-  return outErr;
-}
-
-NS_IMETHODIMP
-morkRowObject::AddCell(  // copy a cell from another row to this row
-    nsIMdbEnv* mev,      // context
-    const nsIMdbCell* inCell) {
-  nsresult outErr = NS_OK;
-  morkEnv* ev = morkEnv::FromMdbEnv(mev);
-  if (ev) {
-    morkCell* cell = 0;
-    morkCellObject* cellObj = (morkCellObject*)inCell;
-    if (cellObj->CanUseCell(mev, morkBool_kFalse, &outErr, &cell)) {
-      morkRow* cellRow = cellObj->mCellObject_Row;
-      if (cellRow) {
-        if (mRowObject_Row != cellRow) {
-          morkStore* store = mRowObject_Row->GetRowSpaceStore(ev);
-          morkStore* cellStore = cellRow->GetRowSpaceStore(ev);
-          if (store && cellStore) {
-            mork_column col = cell->GetColumn();
-            morkAtom* atom = cell->mCell_Atom;
-            mdbYarn yarn;
-            morkAtom::AliasYarn(atom, &yarn);  // works even when atom is nil
-
-            if (store != cellStore) col = store->CopyToken(ev, col, cellStore);
-            if (ev->Good()) AddColumn(ev, col, &yarn);
-          } else
-            ev->NilPointerError();
-        }
-      } else
-        ev->NilPointerError();
-    }
-
-    outErr = ev->AsErr();
-  }
-  return outErr;
-}
-
-NS_IMETHODIMP
 morkRowObject::GetCell(   // find a cell in this row
     nsIMdbEnv* mev,       // context
     mdb_column inColumn,  // column to find
@@ -338,18 +217,6 @@ morkRowObject::GetCell(   // find a cell in this row
     outErr = ev->AsErr();
   }
   if (acqCell) *acqCell = outCell;
-  return outErr;
-}
-
-NS_IMETHODIMP
-morkRowObject::EmptyAllCells(  // make all cells in row empty of content
-    nsIMdbEnv* mev) {
-  nsresult outErr = NS_OK;
-  morkEnv* ev = morkEnv::FromMdbEnv(mev);
-  if (ev) {
-    EmptyAllCells(ev);
-    outErr = ev->AsErr();
-  }
   return outErr;
 }
 // } ----- end cell methods -----
@@ -392,39 +259,6 @@ morkRowObject::SetRow(  // make exact duplicate of another row
 // } ----- end row methods -----
 
 // { ----- begin blob methods -----
-NS_IMETHODIMP
-morkRowObject::SetCellYarn(  // synonym for AddColumn()
-    nsIMdbEnv* mev,          // context
-    mdb_column inColumn,     // column to add
-    const mdbYarn* inYarn) {
-  nsresult outErr = NS_OK;
-  morkEnv* ev = morkEnv::FromMdbEnv(mev);
-  if (ev) {
-    if (mRowObject_Store) AddColumn(ev, inColumn, inYarn);
-
-    outErr = ev->AsErr();
-  }
-  return outErr;
-}
-NS_IMETHODIMP
-morkRowObject::GetCellYarn(nsIMdbEnv* mev,       // context
-                           mdb_column inColumn,  // column to read
-                           mdbYarn* outYarn)     // writes some yarn slots
-// copy content into the yarn buffer, and update mYarn_Fill and mYarn_Form
-{
-  nsresult outErr = NS_OK;
-  morkEnv* ev = morkEnv::FromMdbEnv(mev);
-  if (ev) {
-    if (mRowObject_Store && mRowObject_Row) {
-      morkAtom* atom = mRowObject_Row->GetColumnAtom(ev, inColumn);
-      morkAtom::GetYarn(atom, outYarn);
-    }
-
-    outErr = ev->AsErr();
-  }
-  return outErr;
-}
-
 NS_IMETHODIMP
 morkRowObject::AliasCellYarn(nsIMdbEnv* mev,       // context
                              mdb_column inColumn,  // column to alias
@@ -526,26 +360,8 @@ morkRowObject::SeekCellYarn(  // resembles nsIMdbRowCellCursor::SeekCell()
 // } ===== end morkNode methods =====
 // ````` ````` ````` ````` `````
 
-/*static*/ void morkRowObject::NonRowObjectTypeError(morkEnv* ev) {
-  ev->NewError("non morkRowObject");
-}
-
 /*static*/ void morkRowObject::NilRowError(morkEnv* ev) {
   ev->NewError("nil mRowObject_Row");
-}
-
-/*static*/ void morkRowObject::NilStoreError(morkEnv* ev) {
-  ev->NewError("nil mRowObject_Store");
-}
-
-/*static*/ void morkRowObject::RowObjectRowNotSelfError(morkEnv* ev) {
-  ev->NewError("mRowObject_Row->mRow_Object != self");
-}
-
-nsIMdbRow* morkRowObject::AcquireRowHandle(morkEnv* ev)  // mObject_Handle
-{
-  AddRef();
-  return this;
 }
 
 // 456789_123456789_123456789_123456789_123456789_123456789_123456789_123456789

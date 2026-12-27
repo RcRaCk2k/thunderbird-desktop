@@ -34,6 +34,27 @@ static_assert(nsMsgViewIndex(nsMsgViewIndexArray::NoIndex) ==
 
 enum eFieldType { kCollationKey, kU32 };
 
+// For nsMsgDBView::NoteChange:
+enum eNotificationCode {
+  // No change; this call is just being used to potentially nest other sets of
+  // calls inside it.  The "where" and "num" parameters are unused.
+  none = 0,
+  // Some lines have been inserted or deleted. The "where" parameter will
+  // indicate the first line that has been added or removed; the "num" parameter
+  // will indicate how many lines, and will be positive on an insertion and
+  // negative on a deletion.
+  insertOrDelete = 1,
+  // Some lines have had their contents changed (e.g., messages have been marked
+  // read or something.)  "where" indicates the first line with a change; "num"
+  // indicates how many changed.
+  changed = 2,
+  // Everything changed.  We're now not displaying anything like what we were;
+  // we probably opened a new folder or something. The FE needs to forget
+  // anything it ever knew about what was being displayed, and start over.  The
+  // "where" and "num" parameters are unused.
+  all = 4,
+};
+
 // This is used in an nsTArray<> to keep track of a multi-column sort.
 class MsgViewSortColumnInfo {
  public:
@@ -325,13 +346,6 @@ class nsMsgDBView : public nsIMsgDBView,
   nsresult ToggleWatched(nsTArray<nsMsgViewIndex> const& selection);
   nsresult SetThreadWatched(nsIMsgThread* thread, nsMsgViewIndex index,
                             bool watched);
-  nsresult SetThreadIgnored(nsIMsgThread* thread, nsMsgViewIndex threadIndex,
-                            bool ignored);
-  nsresult SetSubthreadKilled(nsIMsgDBHdr* header, nsMsgViewIndex msgIndex,
-                              bool ignored);
-  nsresult DownloadForOffline(bool interactive,
-                              nsTArray<nsMsgViewIndex> const& selection);
-  nsresult DownloadFlaggedForOffline(bool interactive);
   nsMsgViewIndex GetThreadFromMsgIndex(nsMsgViewIndex index,
                                        nsIMsgThread** threadHdr);
   /// Should junk commands be enabled for the current message in the view?
@@ -360,22 +374,7 @@ class nsMsgDBView : public nsIMsgDBView,
                       nsMsgViewSortOrderValue sortOrder);
   nsresult EncodeColumnSort(nsString& columnSortString);
   nsresult DecodeColumnSort(nsString& columnSortString);
-  // For view navigation.
-  nsresult NavigateFromPos(nsMsgNavigationTypeValue motion,
-                           nsMsgViewIndex startIndex, nsMsgKey* pResultKey,
-                           nsMsgViewIndex* pResultIndex,
-                           nsMsgViewIndex* pThreadIndex, bool wrap);
-  nsresult FindNextFlagged(nsMsgViewIndex startIndex,
-                           nsMsgViewIndex* pResultIndex);
-  nsresult FindPrevFlagged(nsMsgViewIndex startIndex,
-                           nsMsgViewIndex* pResultIndex);
-  nsresult MarkThreadRead(nsIMsgThread* threadHdr);
   bool IsValidIndex(nsMsgViewIndex index);
-  nsresult ToggleIgnored(nsTArray<nsMsgViewIndex> const& selection,
-                         nsMsgViewIndex* resultIndex, bool* resultToggleState);
-  nsresult ToggleMessageKilled(nsTArray<nsMsgViewIndex> const& selection,
-                               nsMsgViewIndex* resultIndex,
-                               bool* resultToggleState);
   bool NonDummyMsgSelected(nsTArray<nsMsgViewIndex> const& selection);
   static void GetString(mozilla::intl::Localization* l10n, nsACString const& id,
                         nsAString& value);
@@ -465,7 +464,7 @@ class nsMsgDBView : public nsIMsgDBView,
    * @param aChangeType         changeType.
    */
   void NoteChange(nsMsgViewIndex aFirstLineChanged, int32_t aNumRows,
-                  nsMsgViewNotificationCodeValue aChangeType);
+                  eNotificationCode aChangeType);
 
   nsTArray<uint32_t> mIndicesToNoteChange;
 

@@ -35,8 +35,8 @@ ChromeUtils.defineESModuleGetters(lazy, {
   openLinkExternally: "resource:///modules/LinkHelper.sys.mjs",
 });
 
-import "chrome://messenger/content/accountcreation/content/widgets/account-hub-step.mjs"; // eslint-disable-line import-x/no-unassigned-import
-import "chrome://messenger/content/accountcreation/content/widgets/account-hub-footer.mjs"; // eslint-disable-line import-x/no-unassigned-import
+import "chrome://messenger/content/accountcreation/content/widgets/account-hub-step.mjs";
+import "chrome://messenger/content/accountcreation/content/widgets/account-hub-footer.mjs";
 
 /**
  * Error thrown when autodiscovery needs credentials before it can continue.
@@ -212,7 +212,7 @@ class AccountHubEmail extends HTMLElement {
    * Dictionary of confirmed 3rd party redirect domains, with the email
    * as the key, and target host as the value.
    *
-   * @type {object}
+   * @type {{ [key: string]: string }}
    */
   #redirectAccepted = {};
 
@@ -220,7 +220,7 @@ class AccountHubEmail extends HTMLElement {
    * States of the email setup flow, based on the ID's of the steps in the
    * flow.
    *
-   * @type {object}
+   * @type {{ [key: string]: object }}
    */
   #states = {
     autoConfigSubview: {
@@ -737,6 +737,7 @@ class AccountHubEmail extends HTMLElement {
           "thundermail.com"
         );
         oauth2Module.initFromHostname(hostname, null, "imap");
+        oauth2Module.resetSignIn();
 
         this.#startLoading("account-hub-oauth-pending");
         this.abortable = new AbortController();

@@ -4,6 +4,10 @@
 
 @import url("chrome://messenger/skin/messenger.css");
 
+body {
+  background-color: var(--color-surface-base);
+}
+
 #messagepaneboxwrapper {
   overflow: hidden;
   min-block-size: 0;
@@ -16,4 +20,5 @@
 
 #messagepane {
   flex: 1;
+  border-block-start: 1px solid var(--color-surface-border);
 }

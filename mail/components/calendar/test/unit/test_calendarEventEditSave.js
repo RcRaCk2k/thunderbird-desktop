@@ -71,10 +71,10 @@ let calendar;
 let destination;
 const manager = CalTransactionManager.getInstance();
 const sessionKey = "edit-save-test";
-const locationField = {
-  keys: ["location"],
+const roomField = {
+  keys: ["room"],
   apply(event, values) {
-    event.setProperty("LOCATION", values.location);
+    event.setProperty("LOCATION", values.room);
   },
   remove(event) {
     event.deleteProperty("LOCATION");
@@ -528,17 +528,17 @@ add_task(async function test_disabledInvalidRowsPermitSave() {
   store.dispatch(
     initializeFields({
       sessionKey,
-      defaults: { enabledRows: { location: false }, location: "Retained room" },
+      defaults: { enabledRows: { room: false }, room: "Retained room" },
     })
   );
   store.dispatch(
     setSectionValidity({
       sessionKey,
-      section: "location",
+      section: "room",
       validity: { valid: false },
     })
   );
-  const fields = { location: locationField };
+  const fields = { room: roomField };
 
   Assert.equal(
     (await save({ fields })).status,
@@ -551,7 +551,7 @@ add_task(async function test_disabledInvalidRowsPermitSave() {
     "Save should remove the disabled row's stored value."
   );
   Assert.equal(
-    selectCalendarEventDraftState(store.getState(), sessionKey).value.location,
+    selectCalendarEventDraftState(store.getState(), sessionKey).value.room,
     "Retained room",
     "Save should retain the disabled row's draft value."
   );
@@ -568,13 +568,13 @@ add_task(async function test_disabledInvalidRowsPermitSave() {
   store.dispatch(
     initializeFields({
       sessionKey,
-      defaults: { enabledRows: { location: false }, location: "Retained room" },
+      defaults: { enabledRows: { room: false }, room: "Retained room" },
     })
   );
   store.dispatch(
     setSectionValidity({
       sessionKey,
-      section: "location",
+      section: "room",
       validity: { valid: false },
     })
   );
@@ -582,10 +582,10 @@ add_task(async function test_disabledInvalidRowsPermitSave() {
     store.dispatch(
       updateSection({
         sessionKey,
-        section: "location",
+        section: "room",
         patch: {
-          enabledRows: { location: enabled },
-          location: "Retained room",
+          enabledRows: { room: enabled },
+          room: "Retained room",
         },
       })
     );
@@ -605,7 +605,7 @@ add_task(async function test_disabledInvalidRowsPermitSave() {
   store.dispatch(
     setSectionValidity({
       sessionKey,
-      section: "location",
+      section: "room",
       validity: { valid: true },
     })
   );
@@ -637,27 +637,27 @@ add_task(async function test_failedSaveRejectsDuplicateAndRetainsDisabledRow() {
   store.dispatch(
     initializeFields({
       sessionKey,
-      defaults: { enabledRows: { location: true }, location: "New room" },
+      defaults: { enabledRows: { room: true }, room: "New room" },
     })
   );
   store.dispatch(
     updateSection({
       sessionKey,
-      section: "location",
-      patch: { enabledRows: { location: false }, location: "New room" },
+      section: "room",
+      patch: { enabledRows: { room: false }, room: "New room" },
     })
   );
   const retained = JSON.stringify(
     selectCalendarEventDraftState(store.getState(), sessionKey)
   );
-  const fields = { location: locationField };
+  const fields = { room: roomField };
 
   Assert.deepEqual(
     prepareCalendarEventSave(
       selectCalendarEventDraftState(store.getState(), sessionKey).value,
       fields
     ),
-    { location: { enabled: false, values: {} } },
+    { room: { enabled: false, values: {} } },
     "Disabled values should be excluded."
   );
 
@@ -1160,6 +1160,142 @@ add_task(async function test_occurrenceScopeAndCancel() {
     "20261009T100000Z",
     "Unchanged occurrence dates should not overwrite the series dates."
   );
+});
+
+add_task(async function test_loadOccurrenceWithTimeZone() {
+  // The Vancouver series repeats by rule. The New York series has an explicit
+  // occurrence just before the daylight saving change on 8 March 2026. The
+  // other series have an explicit occurrence in a time zone that differs from
+  // the series, or an explicit occurrence at the time of a rule occurrence.
+  const cases = [
+    {
+      name: "Vancouver rule",
+      tzid: "America/Vancouver",
+      start: [2026, 11, 9, 11, 30],
+      index: 1,
+      rule: "RRULE:FREQ=DAILY;UNTIL=20261231T000000Z",
+    },
+    {
+      name: "New York date",
+      tzid: "America/New_York",
+      start: [2026, 2, 6, 0, 30],
+      index: 1,
+      rdate: [2026, 2, 8, 0, 30],
+    },
+    {
+      name: "Panama date",
+      tzid: "America/New_York",
+      start: [2026, 2, 6, 0, 30],
+      index: 1,
+      hours: 3,
+      rdate: [2026, 2, 8, 0, 30],
+      rdateTzid: "America/Panama",
+    },
+    {
+      name: "London UTC date",
+      tzid: "Europe/London",
+      start: [2026, 2, 6, 0, 30],
+      index: 1,
+      hours: 3,
+      rdate: [2026, 2, 8, 0, 30],
+      rdateTzid: "UTC",
+    },
+    {
+      name: "London UTC date and rule",
+      tzid: "Europe/London",
+      start: [2026, 2, 26, 0, 30],
+      index: 3,
+      hours: 3,
+      rule: "RRULE:FREQ=DAILY;UNTIL=20261231T000000Z",
+      rdate: [2026, 2, 29, 0, 30],
+      rdateTzid: "UTC",
+    },
+  ];
+
+  for (const {
+    name,
+    tzid,
+    start,
+    index,
+    hours = 1,
+    rule,
+    rdate,
+    rdateTzid = tzid,
+  } of cases) {
+    // The series starts in a time zone other than UTC.
+    const timezone = cal.timezoneService.getTimezone(tzid);
+    const original = await createEvent(true);
+    const zoned = original.clone();
+    zoned.startDate = cal.createDateTime();
+    zoned.startDate.resetTo(...start, 0, timezone);
+    zoned.endDate = zoned.startDate.clone();
+    zoned.endDate.hour += hours;
+    zoned.recurrenceInfo.deleteRecurrenceItemAt(0);
+    if (rule) {
+      zoned.recurrenceInfo.appendRecurrenceItem(cal.createRecurrenceRule(rule));
+    }
+    if (rdate) {
+      const item = cal.createRecurrenceDate();
+      item.date = cal.createDateTime();
+      item.date.resetTo(
+        ...rdate,
+        0,
+        cal.timezoneService.getTimezone(rdateTzid)
+      );
+      zoned.recurrenceInfo.appendRecurrenceItem(item);
+    }
+    const series = await calendar.modifyItem(zoned, original);
+
+    // The calendar view names one occurrence of the series.
+    const rangeEnd = series.startDate.clone();
+    rangeEnd.day += 10;
+    const occurrences = series.recurrenceInfo.getOccurrences(
+      series.startDate,
+      rangeEnd,
+      0
+    );
+    const occurrence = occurrences[index];
+    const { event: loaded } = await loadCalendarEventSource({
+      calendarId: calendar.id,
+      eventId: series.id,
+      recurrenceId: String(occurrence.recurrenceId.nativeTime),
+    });
+
+    Assert.equal(
+      loaded.recurrenceId.icalString,
+      occurrence.recurrenceId.icalString,
+      `The ${name} occurrence should keep its local date and time.`
+    );
+    Assert.equal(
+      loaded.recurrenceId.timezone.tzid,
+      occurrence.recurrenceId.timezone.tzid,
+      `The ${name} occurrence should keep the time zone of the calendar view.`
+    );
+    Assert.equal(
+      loaded.endDate.getInTimezone(cal.dtz.UTC).icalString,
+      occurrence.endDate.getInTimezone(cal.dtz.UTC).icalString,
+      `The ${name} occurrence should end when the calendar view says it ends.`
+    );
+
+    // Excluding the loaded occurrence must remove that occurrence.
+    const edited = series.clone();
+    edited.recurrenceInfo.removeOccurrenceAt(loaded.recurrenceId);
+    const [excluded] = edited.recurrenceInfo
+      .getRecurrenceItems()
+      .filter(item => item.isNegative);
+
+    Assert.equal(
+      excluded.date.getInTimezone(cal.dtz.UTC).icalString,
+      occurrence.recurrenceId.getInTimezone(cal.dtz.UTC).icalString,
+      `The ${name} series should exclude the date of the loaded occurrence.`
+    );
+    Assert.equal(
+      edited.recurrenceInfo.getOccurrences(edited.startDate, rangeEnd, 0)
+        .length,
+      occurrences.length - 1,
+      `The ${name} series should have one fewer occurrence.`
+    );
+  }
 });
 
 add_task(async function test_movedDateAndFloatingExceptionsLoadAndSave() {

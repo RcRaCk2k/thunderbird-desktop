@@ -7,6 +7,9 @@
 const { MessageGenerator } = ChromeUtils.importESModule(
   "resource://testing-common/mailnews/MessageGenerator.sys.mjs"
 );
+const { PromiseTestUtils } = ChromeUtils.importESModule(
+  "resource://testing-common/mailnews/PromiseTestUtils.sys.mjs"
+);
 const { ThreadPaneColumns } = ChromeUtils.importESModule(
   "chrome://messenger/content/ThreadPaneColumns.mjs"
 );
@@ -566,5 +569,126 @@ add_task(async function test_searchWithCustomColumns() {
     "Restoring default columns should exclude custom columns"
   );
   await searchMessages(win);
+  await BrowserTestUtils.closeWindow(win);
+});
+
+add_task(async function test_selectAllAndShiftDelete() {
+  await SpecialPowers.pushPrefEnv({
+    set: [["mail.warn_on_shift_delete", false]],
+  });
+  const folder = testFolder.parent
+    .QueryInterface(Ci.nsIMsgLocalMailFolder)
+    .createLocalSubfolder("searchDialogSelectAll")
+    .QueryInterface(Ci.nsIMsgLocalMailFolder);
+  const generator = new MessageGenerator();
+  for (let index = 0; index < 3; index++) {
+    folder.addMessage(
+      generator
+        .makeMessage({ subject: `Search dialog result to delete ${index}` })
+        .toMessageString()
+    );
+  }
+  const trashFolder = testFolder.parent.getFolderWithFlags(
+    Ci.nsMsgFolderFlags.Trash
+  );
+  const trashCount = trashFolder.getTotalMessages(false);
+
+  const win = await openSearchDialog();
+  win.updateSearchFolderPicker(folder);
+  const tree = await searchMessages(win);
+  const deleteButton = win.document.getElementById("deleteButton");
+
+  // The user moves to the results list and selects every result.
+  tree.table.body.focus();
+  Assert.deepEqual(
+    tree.selectedIndices,
+    [],
+    "No search result should be selected before selecting all"
+  );
+  EventUtils.synthesizeKey("a", { accelKey: true }, win);
+  Assert.deepEqual(
+    tree.selectedIndices,
+    [0, 1, 2],
+    "Select All should select every search result"
+  );
+  Assert.ok(
+    !deleteButton.disabled,
+    "The Delete button should be enabled after selecting all results"
+  );
+  // Selecting all rows refills them on the next animation frame. Let that
+  // happen, as it would before a user could act on the selection.
+  await new Promise(resolve => win.requestAnimationFrame(resolve));
+
+  // The user permanently deletes the selected results.
+  EventUtils.synthesizeKey("KEY_Delete", { shiftKey: true }, win);
+  await TestUtils.waitForCondition(
+    () => tree.view.rowCount == 0,
+    "Shift+Delete should remove all selected search results"
+  );
+  Assert.equal(
+    folder.getTotalMessages(false),
+    0,
+    "Shift+Delete should delete all selected messages from their folder"
+  );
+  Assert.equal(
+    trashFolder.getTotalMessages(false),
+    trashCount,
+    "Shift+Delete should not move the deleted messages to Trash"
+  );
+
+  await BrowserTestUtils.closeWindow(win);
+  await SpecialPowers.popPrefEnv();
+});
+
+add_task(async function test_moveWithResultsInDestination() {
+  const parentFolder = testFolder.parent
+    .QueryInterface(Ci.nsIMsgLocalMailFolder)
+    .createLocalSubfolder("searchDialogMove")
+    .QueryInterface(Ci.nsIMsgLocalMailFolder);
+  const folders = ["searchDialogMoveA", "searchDialogMoveB"].map(name =>
+    parentFolder
+      .createLocalSubfolder(name)
+      .QueryInterface(Ci.nsIMsgLocalMailFolder)
+  );
+  const generator = new MessageGenerator();
+  for (const folder of folders) {
+    for (let index = 0; index < 2; index++) {
+      folder.addMessage(
+        generator
+          .makeMessage({
+            subject: `Search dialog result in ${folder.name} ${index}`,
+          })
+          .toMessageString()
+      );
+    }
+  }
+
+  const win = await openSearchDialog();
+  win.updateSearchFolderPicker(parentFolder);
+  const tree = await searchMessages(win, 4);
+
+  // Move every result to the folder of the first one, so the messages already
+  // in the destination folder are the first to be handled.
+  tree.selectAll();
+  const destFolder = tree.view.getMsgHdrAt(0).folder;
+  const otherFolder = folders.find(folder => folder != destFolder);
+  const movePromise = PromiseTestUtils.promiseFolderEvent(
+    otherFolder,
+    "DeleteOrMoveMsgCompleted"
+  );
+  win.MoveMessageInSearch(destFolder);
+  await movePromise;
+
+  Assert.equal(
+    otherFolder.getTotalMessages(false),
+    0,
+    "Messages from the other folder should be moved"
+  );
+  Assert.equal(
+    destFolder.getTotalMessages(false),
+    4,
+    "The destination folder should keep its own messages and receive the moved ones"
+  );
+
   await BrowserTestUtils.closeWindow(win);
 });

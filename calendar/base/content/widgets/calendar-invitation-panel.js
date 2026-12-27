@@ -267,7 +267,7 @@
    * Object used to describe relevant arguments to MozElements.NotificationBox.
    * appendNotification().
    *
-   * @type {object} InvitationStatusBarDescriptor
+   * @typedef {object} InvitationStatusBarDescriptor
    * @property {string} label - An l10n id used used to generate the
    *   notification bar text.
    * @property {number} priority - One of the notification box constants that
@@ -380,7 +380,7 @@
      * status corresponds to one of the MODE_* constants and will trigger
      * rendering of the notification box.
      *
-     * @type {string} status
+     * @type {string}
      */
     set status(value) {
       const opts = this.notices[value];

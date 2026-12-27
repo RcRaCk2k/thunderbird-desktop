@@ -15,7 +15,6 @@ const lazy = {};
 ChromeUtils.defineESModuleGetters(lazy, {
   EnigmailConstants: "chrome://openpgp/content/modules/constants.sys.mjs",
   EnigmailData: "chrome://openpgp/content/modules/data.sys.mjs",
-  EnigmailDecryption: "chrome://openpgp/content/modules/decryption.sys.mjs",
   EnigmailFuncs: "chrome://openpgp/content/modules/funcs.sys.mjs",
   EnigmailMime: "chrome://openpgp/content/modules/mime.sys.mjs",
   EnigmailURIs: "chrome://openpgp/content/modules/uris.sys.mjs",
@@ -24,7 +23,7 @@ ChromeUtils.defineESModuleGetters(lazy, {
 });
 ChromeUtils.defineLazyGetter(lazy, "log", () => {
   return console.createInstance({
-    prefix: "openpgp",
+    logModule: "openpgp",
     maxLogLevel: "Warn",
     maxLogLevelPref: "openpgp.loglevel",
   });
@@ -320,23 +319,16 @@ MimeDecryptHandler.prototype = {
     if (!this.uri) {
       return false;
     }
-    if (!LAST_MSG.lastMessageURI) {
+    if (!LAST_MSG.lastMessageSpec) {
       return false;
     }
     if ("lastMessageData" in LAST_MSG && LAST_MSG.lastMessageData === "") {
       return false;
     }
 
-    const currMsg = lazy.EnigmailURIs.msgIdentificationFromUrl(this.uri);
-
-    if (
-      LAST_MSG.lastMessageURI.folder === currMsg.folder &&
-      LAST_MSG.lastMessageURI.msgNum === currMsg.msgNum
-    ) {
-      return true;
-    }
-
-    return false;
+    return (
+      LAST_MSG.lastMessageSpec == lazy.EnigmailURIs.normalizedUrlSpec(this.uri)
+    );
   },
 
   /**
@@ -458,18 +450,10 @@ MimeDecryptHandler.prototype = {
         );
       }
 
-      if (!options.fromAddr) {
-        options.fromAddr = lazy.EnigmailDecryption.getFromAddr(
-          Services.wm.getMostRecentWindow(null)
-        );
-      }
-
       // The processing of a contained signed message must be able to
       // check that this parent object is encrypted. We set the msg ID
       // early, despite the full results not yet being available.
-      LAST_MSG.lastMessageURI = lazy.EnigmailURIs.msgIdentificationFromUrl(
-        this.uri
-      );
+      LAST_MSG.lastMessageSpec = lazy.EnigmailURIs.normalizedUrlSpec(this.uri);
       LAST_MSG.mimePartNumber = this.mimePartNumber;
 
       options.noOutput = false;
@@ -536,7 +520,7 @@ MimeDecryptHandler.prototype = {
         LAST_MSG.lastStatus = this.returnStatus;
         LAST_MSG.lastStatus.decryptedHeaders = this.decryptedHeaders;
       } else {
-        LAST_MSG.lastMessageURI = null;
+        LAST_MSG.lastMessageSpec = null;
         LAST_MSG.lastMessageData = "";
       }
 

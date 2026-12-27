@@ -1,15 +1,19 @@
 {
   "compilerOptions": {
-    "target": "ES2019",
-    "module": "CommonJS",
-    "lib": [
-      "ES2019"
-    ],
+    "target": "es2023",
+    "lib": ["es2023"],
+    "module": "preserve",
+    "moduleResolution": "bundler",
+    "types": [],
+    "verbatimModuleSyntax": true,
+    "isolatedModules": true,
     "strict": true,
-    "importHelpers": true,
-    "noImplicitOverride": true,
     "skipLibCheck": true,
+    "noImplicitOverride": true,
     "noErrorTruncation": true,
-    "experimentalDecorators": true
-  }
+    "noEmit": true,
+    "stripInternal": true,
+    "useDefineForClassFields": false
+  },
+  "include": ["src", "*.config.ts"]
 }

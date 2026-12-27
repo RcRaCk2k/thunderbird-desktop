@@ -1,3 +1,7 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
+
 /*
  * Test suite for msg database functions.
  */
@@ -28,6 +32,25 @@ add_task(function test_db_open() {
   db.close(true);
   db.forceClosed();
   db = null;
+  localAccountUtils.clearAll();
+});
+
+/*
+ * Check that the list of new messages stays in ascending key order, whatever
+ * order the keys are added in, and holds each key once.
+ */
+add_task(function test_new_list_order() {
+  localAccountUtils.loadLocalMailAccount();
+  const db = localAccountUtils.inboxFolder.msgDatabase;
+  Assert.ok(!db.hasNew());
+  for (const key of [5, 7, 7, 3, 9, 1, 5, 8]) {
+    db.addToNewList(key);
+  }
+  Assert.ok(db.hasNew());
+  Assert.deepEqual(db.getNewList(), [1, 3, 5, 7, 8, 9]);
+  Assert.equal(db.firstNew, 1);
+  db.clearNewList(true);
+  Assert.deepEqual(db.getNewList(), []);
   localAccountUtils.clearAll();
 });
 
@@ -114,6 +137,81 @@ add_task(function test_stale_delete_cache() {
     reopenedDB.deleteHeader(staleHdr, null, false, false);
     Assert.equal(reopenedDB.getMsgHdrForKey(key), freshHdr);
     reopenedDB.clearCachedHdrs();
+  } finally {
+    localAccountUtils.clearAll();
+  }
+});
+
+/**
+ * Add a header and change its key. No strong reference to the header outlives
+ * this function; only the returned weak reference does.
+ *
+ * @param {nsIMsgDatabase} db
+ * @returns {{oldKey: nsMsgKey, weakHdr: xpcIJSWeakReference}}
+ */
+function addRekeyedHeader(db) {
+  const hdr = db.createNewHdr();
+  hdr.messageId = "rekeyed@example.invalid";
+  db.addNewHdrToDB(hdr, false);
+  const oldKey = hdr.messageKey;
+  const newKey = oldKey + 1000;
+  hdr.messageKey = newKey;
+  // Lookups go by row, not by the header's current key.
+  Assert.equal(db.getMsgHdrForKey(oldKey), hdr, "old key should return header");
+  Assert.equal(db.getMsgHdrForKey(newKey), null, "new key should return null");
+  return { oldKey, weakHdr: Cu.getWeakReference(hdr) };
+}
+
+/*
+ * Check that a header whose messageKey changed after creation is removed from
+ * the in-use cache under its original row key when freed, so a subsequent
+ * lookup creates a fresh header instead of reusing a dangling entry.
+ */
+add_task(function test_rekeyed_header_lookup() {
+  localAccountUtils.loadLocalMailAccount();
+  try {
+    const db = localAccountUtils.inboxFolder.msgDatabase;
+    const { oldKey, weakHdr } = addRekeyedHeader(db);
+    db.clearCachedHdrs();
+    // A single GC frees the header synchronously. Nothing may allocate
+    // between it and the lookup.
+    Cu.forceGC();
+    const hdr = db.getMsgHdrForKey(oldKey);
+    Assert.equal(weakHdr.get(), null, "original header should be freed");
+    Assert.equal(hdr.messageKey, oldKey, "fresh header should keep old key");
+    Assert.equal(
+      hdr.messageId,
+      "rekeyed@example.invalid",
+      "fresh header should read old row"
+    );
+  } finally {
+    localAccountUtils.clearAll();
+  }
+});
+
+/*
+ * Check that closing the database after a re-keyed header is freed does not
+ * dereference a stale entry in the in-use cache.
+ */
+add_task(function test_rekeyed_header_close() {
+  localAccountUtils.loadLocalMailAccount();
+  try {
+    const folder = localAccountUtils.inboxFolder;
+    const db = folder.msgDatabase;
+    const { oldKey, weakHdr } = addRekeyedHeader(db);
+    db.clearCachedHdrs();
+    Cu.forceGC();
+    db.forceClosed();
+    folder.msgDatabase = null;
+    Assert.equal(weakHdr.get(), null, "original header should be freed");
+
+    const hdr = folder.msgDatabase.getMsgHdrForKey(oldKey);
+    Assert.equal(hdr.messageKey, oldKey, "reopened header should keep old key");
+    Assert.equal(
+      hdr.messageId,
+      "rekeyed@example.invalid",
+      "reopened header should read old row"
+    );
   } finally {
     localAccountUtils.clearAll();
   }
