@@ -450,6 +450,8 @@ OAuth2Module.prototype = {
     const request = new OAuth2(this._allScopes, this._issuerDetails);
     request.loginOrigin = this._loginOrigin;
     request.username = this._username;
+    // This only happens when the user asks for it.
+    OAuth2.resetSignIn(request.authorizationEndpoint, this._username);
     request.extraAuthParams = [["login_hint", this._username]];
     request.requestWindowTitle = Services.strings
       .createBundle("chrome://messenger/locale/messenger.properties")
