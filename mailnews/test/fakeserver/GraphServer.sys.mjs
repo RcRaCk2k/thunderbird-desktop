@@ -528,21 +528,6 @@ export class GraphServer extends MockServer {
   }
 
   /**
-   * Attempts to fetch a calendar event with the given ID.
-   *
-   * @param {string} eventId
-   * @returns {GraphCalendarEvent}
-   */
-  getCalendarEvent(eventId) {
-    const item = this.#calendarEventsById.get(eventId);
-    if (!item) {
-      throw new Error(`Cannot find calendar event with ID ${eventId}`);
-    }
-
-    return item;
-  }
-
-  /**
    * Dispatch a request to the appropriate resource handler based on the
    * request API path and method.
    *
