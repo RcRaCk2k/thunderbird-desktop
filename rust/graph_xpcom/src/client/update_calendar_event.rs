@@ -4,9 +4,7 @@
 
 use std::sync::Arc;
 
-use ms_graph_tb::{
-    OperationBody, paths::users::user_id::calendars::calendar_id::events::event_id,
-};
+use ms_graph_tb::{OperationBody, paths::users::user_id::calendars::calendar_id::events::event_id};
 use protocol_shared::{
     ServerType,
     client::DoOperation,

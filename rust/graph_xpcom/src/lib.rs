@@ -773,11 +773,7 @@ impl XpcomGraphBridge {
 
         moz_task::spawn_local(
             "delete_calendar_event",
-            client.delete_calendar_event(
-                calendar_id.to_string(),
-                event_id.to_string(),
-                listener,
-            ),
+            client.delete_calendar_event(calendar_id.to_string(), event_id.to_string(), listener),
         )
         .detach();
 
