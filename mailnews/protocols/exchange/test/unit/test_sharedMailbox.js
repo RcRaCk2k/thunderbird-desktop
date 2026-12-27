@@ -154,5 +154,5 @@ add_task(async function testRequestsTargetSharedMailbox() {
     SHARED_MAILBOX,
     "the folder sync should address the shared mailbox"
   );
-  Assert.ok(folderIds.size > 0, "folders should have been synced");
+  Assert.greater(folderIds.size, 0, "folders should have been synced");
 });

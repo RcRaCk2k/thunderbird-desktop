@@ -203,9 +203,8 @@ impl AuthenticationProvider for nsIMsgIncomingServer {
     fn oauth_username(&self) -> Result<nsCString, nsresult> {
         // A shared-mailbox account stores the delegated user in `oauth2.username`.
         let mut oauth_username = nsCString::new();
-        let rv = unsafe {
-            self.GetStringValue(c"oauth2.username".as_ptr(), &raw mut *oauth_username)
-        };
+        let rv =
+            unsafe { self.GetStringValue(c"oauth2.username".as_ptr(), &raw mut *oauth_username) };
         if rv.failed() || oauth_username.is_empty() {
             self.username()
         } else {

@@ -232,7 +232,9 @@ impl ResponseProcessor for GraphResponseProcessor {
             if self.rate_limit_retries <= MAX_RATE_LIMIT_RETRIES {
                 let delay = match retry_after_delay(&resp) {
                     Some(delay) => {
-                        log::debug!("Rate-limit hit: {name}, server requested a delay of {delay:?}");
+                        log::debug!(
+                            "Rate-limit hit: {name}, server requested a delay of {delay:?}"
+                        );
                         // Only allow values in the range [MIN_THROTTLE, MAX_BACKOFF].
                         delay.clamp(MIN_THROTTLE, MAX_BACKOFF)
                     }

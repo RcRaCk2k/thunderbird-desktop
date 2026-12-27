@@ -642,10 +642,7 @@ OAuth2Module.resetSignIn = function (server) {
     OAuth2CustomDetails.fromIncomingServer(server)
   );
   if (details?.issuerDetails?.authorizationEndpoint) {
-    OAuth2.resetSignIn(
-      details.issuerDetails.authorizationEndpoint,
-      username
-    );
+    OAuth2.resetSignIn(details.issuerDetails.authorizationEndpoint, username);
   }
 };
 
