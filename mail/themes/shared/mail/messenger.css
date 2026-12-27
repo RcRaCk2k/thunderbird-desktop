@@ -40,6 +40,8 @@ body {
 
 :root:not([lwtheme]) #titlebar {
   background-color: var(--color-surface-lower);
+  /* The text color of the native title bar may not fit to this background. */
+  color: var(--color-text-base);
 }
 
 #messengerWindow {
