@@ -13,6 +13,7 @@ import html from "eslint-plugin-html";
 import { importX } from "eslint-plugin-import-x";
 import globals from "globals";
 import globalIgnores from "./eslint-ignores.config.mjs";
+import { jsdoc } from "eslint-plugin-jsdoc";
 
 function readFile(filePath) {
   return fs
@@ -184,7 +185,6 @@ export default [
       "import-x/no-named-as-default": "error",
       "import-x/no-named-as-default-member": "error",
       "import-x/no-self-import": "error",
-      "import-x/no-unassigned-import": "error",
       "import-x/no-unresolved": [
         "error",
         // Bug 1773473 - Ignore resolver URLs for chrome and resource as we
@@ -195,23 +195,24 @@ export default [
     },
   },
   {
-    name: "reduce-import-checks-for-stories",
-    // Turn off no-unassigned-import for files that typically test our
-    // custom elements, which are imported for the side effects (ie
-    // the custom element being registered) rather than any particular
-    // export:
-    files: ["**/*.stories.mjs"],
-    plugins: { "import-x": importX },
+    name: "eslint-plugin-import-system-module-rules",
+    // Only disallow unassigned imports in system modules. Other modules might
+    // import modules for side effects like registering custom elements without
+    // consuming any export.
+    files: ["**/*.sys.mjs"],
     rules: {
-      "import-x/no-unassigned-import": "off",
-      "import-x/no-unresolved": "off",
+      "import-x/no-unassigned-import": "error",
     },
   },
   {
+    name: "reduce-import-checks-for-stories",
     // If the storybook node modules aren't installed, a bunch of modules can't
-    // be resolved.
-    name: "storybook-node-import-no-unresolved",
-    files: ["mail/components/storybook/.storybook/**/*.mjs"],
+    // be resolved. In stories we use module paths that eslint doesn't
+    // understand.
+    files: [
+      "**/*.stories.mjs",
+      "mail/components/storybook/.storybook/**/*.mjs",
+    ],
     rules: {
       "import-x/no-unresolved": "off",
     },
@@ -299,7 +300,7 @@ export default [
       ],
     },
   },
-  {
+  jsdoc({
     name: "valid-jsdoc-with-custom-element-tags",
     files: wrapPathsWithAllExts(["**"]),
     ...mozilla.configs["flat/valid-jsdoc"],
@@ -312,6 +313,21 @@ export default [
         },
       },
     },
+    extraRuleDefinitions: {
+      forbid: {
+        "type-description": {
+          contexts: [
+            {
+              comment:
+                ':is(JsdocBlock:has(JsdocTag[tag="type"][description!=""]),JsdocBlock:has(JsdocTag[tag="type"][name!=""]))',
+              context: "any",
+              message: "@type should never have a description or name",
+            },
+          ],
+          description: "Forbids adding a description and name to @type tags.",
+        },
+      },
+    },
     rules: {
       ...mozilla.configs["flat/valid-jsdoc"].rules,
       "jsdoc/check-tag-names": [
@@ -320,8 +336,9 @@ export default [
           definedTags: ["attribute", "cssproperty", "part", "slot", "tagname"],
         },
       ],
+      "jsdoc/forbid-type-description": "error",
     },
-  },
+  }),
   // Local overrides
   {
     name: "comm-named-functions",

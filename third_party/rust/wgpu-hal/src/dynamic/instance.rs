@@ -31,15 +31,18 @@ impl<A: Api> From<ExposedAdapter<A>> for DynExposedAdapter {
 }
 
 pub trait DynInstance: DynResource {
+    /// Dynamic version of [Instance::create_surface]
     unsafe fn create_surface(
         &self,
         display_handle: raw_window_handle::RawDisplayHandle,
         window_handle: raw_window_handle::RawWindowHandle,
     ) -> Result<Box<dyn DynSurface>, InstanceError>;
 
+    /// Dynamic version of [Instance::enumerate_adapters]
     unsafe fn enumerate_adapters(
         &self,
         surface_hint: Option<&dyn DynSurface>,
+        options: &wgt::BackendAdapterOptionsMap,
     ) -> Vec<DynExposedAdapter>;
 }
 
@@ -56,9 +59,11 @@ impl<I: Instance + DynResource> DynInstance for I {
     unsafe fn enumerate_adapters(
         &self,
         surface_hint: Option<&dyn DynSurface>,
+        options: &wgt::BackendAdapterOptionsMap,
     ) -> Vec<DynExposedAdapter> {
         let surface_hint = surface_hint.map(|s| s.expect_downcast_ref());
-        unsafe { I::enumerate_adapters(self, surface_hint) }
+        let options = options.get::<<<I as Instance>::A as Api>::AdapterOptions>();
+        unsafe { I::enumerate_adapters(self, surface_hint, options) }
             .into_iter()
             .map(|exposed| DynExposedAdapter {
                 adapter: Box::new(exposed.adapter),

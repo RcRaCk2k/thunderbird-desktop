@@ -7,14 +7,14 @@ import {
   PositionedDialog,
 } from "./positioned-dialog.mjs";
 import { CalendarEventDialogSourceMixin } from "./calendar-event-dialog-source-mixin.mjs";
-import "./calendar-dialog-acceptance.mjs"; // eslint-disable-line import-x/no-unassigned-import
-import "./calendar-dialog-subview-manager.mjs"; // eslint-disable-line import-x/no-unassigned-import
-import "./calendar-dialog-date-row.mjs"; // eslint-disable-line import-x/no-unassigned-import
-import "./calendar-dialog-description-row.mjs"; // eslint-disable-line import-x/no-unassigned-import
-import "./calendar-dialog-categories.mjs"; // eslint-disable-line import-x/no-unassigned-import
-import "./calendar-dialog-reminders-row.mjs"; // eslint-disable-line import-x/no-unassigned-import
-import "./calendar-dialog-attachments-list.mjs"; // eslint-disable-line import-x/no-unassigned-import
-import "./calendar-dialog-attendees-row.mjs"; // eslint-disable-line import-x/no-unassigned-import
+import "./calendar-dialog-acceptance.mjs";
+import "./calendar-dialog-subview-manager.mjs";
+import "./calendar-dialog-date-row.mjs";
+import "./calendar-dialog-description-row.mjs";
+import "./calendar-dialog-categories.mjs";
+import "./calendar-dialog-reminders-row.mjs";
+import "./calendar-dialog-attachments-list.mjs";
+import "./calendar-dialog-attendees-row.mjs";
 
 const { openLinkExternally } = ChromeUtils.importESModule(
   "resource:///modules/LinkHelper.sys.mjs"
@@ -62,6 +62,35 @@ ChromeUtils.defineESModuleGetters(lazy, {
 export class CalendarDialog extends CalendarEventDialogSourceMixin(
   PositionedDialog
 ) {
+  /**
+   * Make sure the organizer is included in the attendees list and marked as
+   * such. Modifies the attendees array in place.
+   *
+   * @param {calIAttendee[]} attendees - The attendees of an event. Modified in
+   *   place.
+   * @param {?calIAttendee} organizer - The organizer of an event, if set.
+   * @returns {calIAttendee[]} The updated attendees list.
+   */
+  static normalizeAttendees(attendees, organizer) {
+    if (!organizer) {
+      return attendees;
+    }
+    const organizerAttendee = attendees.find(
+      attendee => attendee.id.toLowerCase() == organizer.id.toLowerCase()
+    );
+
+    if (organizerAttendee) {
+      const organizerDisplay = organizerAttendee.clone();
+      organizerDisplay.isOrganizer = true;
+      attendees[attendees.indexOf(organizerAttendee)] = organizerDisplay;
+    } else {
+      const organizerDisplay = organizer.clone();
+      organizerDisplay.participationStatus = "";
+      attendees.push(organizerDisplay);
+    }
+    return attendees;
+  }
+
   #subviewManager = null;
 
   #sourceEvent = null;
@@ -398,21 +427,7 @@ export class CalendarDialog extends CalendarEventDialogSourceMixin(
     const attendees = event.getAttendees();
     const organizer = event.organizer;
 
-    if (organizer) {
-      const organizerAttendee = attendees.find(
-        attendee => attendee.id.toLowerCase() == organizer.id.toLowerCase()
-      );
-
-      if (organizerAttendee) {
-        const organizerDisplay = organizerAttendee.clone();
-        organizerDisplay.isOrganizer = true;
-        attendees[attendees.indexOf(organizerAttendee)] = organizerDisplay;
-      } else {
-        const organizerDisplay = organizer.clone();
-        organizerDisplay.participationStatus = "";
-        attendees.push(organizerDisplay);
-      }
-    }
+    CalendarDialog.normalizeAttendees(attendees, organizer);
 
     for (const attendeeView of this.querySelectorAll(
       "calendar-dialog-attendees-row"
@@ -612,6 +627,7 @@ export class CalendarDialog extends CalendarEventDialogSourceMixin(
     }
 
     const attendees = this.#event.getAttendees();
+    CalendarDialog.normalizeAttendees(attendees, this.#event.organizer);
     for (const attendeeView of this.querySelectorAll(
       "calendar-dialog-attendees-row"
     )) {
@@ -660,15 +676,18 @@ export class CalendarDialog extends CalendarEventDialogSourceMixin(
   }
 
   /**
-   * Sets the join meeting button link in the event dialog. Uses the event's
-   * CONFERENCE property if it is a valid URL whose scheme Thunderbird can open
-   * externally, otherwise parses the description for any meeting links.
+   * Sets the Join Meeting button link.
+   *
+   * If Thunderbird can open the URL from the first `CONFERENCE` property
+   * externally, uses that URL. Otherwise, looks for a meeting link in the
+   * event description.
    *
    * @param {calIEvent} event - The event to read.
    */
   #setJoinMeetingButton(event) {
     const joinMeetingRow = this.querySelector("#joinMeetingRow");
-    const conference = event.getProperty("CONFERENCE")?.trim() ?? "";
+    const [conferenceProperty] = event.getIcalProperties("CONFERENCE");
+    const conference = conferenceProperty?.value.trim() ?? "";
     const scheme = URL.parse(conference)?.protocol.slice(0, -1);
     const canOpenConference =
       scheme &&
@@ -707,14 +726,10 @@ export class CalendarDialog extends CalendarEventDialogSourceMixin(
    * occurrences (the whole event), as well as delete a standalone event.
    */
   async #deleteEvent() {
-    const calendar = cal.manager.getCalendarById(
-      this.getAttribute("calendar-id")
-    );
-    const event = await calendar.getItem(this.getAttribute("event-id"));
     const isRecurring =
       this.hasAttribute("recurrence-id") &&
-      !!event.recurrenceInfo &&
-      countOccurrences(event) != 1;
+      !!this.#event.parentItem.recurrenceInfo &&
+      countOccurrences(this.#event) != 1;
     const extResponse = { responseMode: Ci.calIItipItem.USER };
 
     const CANCEL = 0;
@@ -741,12 +756,19 @@ export class CalendarDialog extends CalendarEventDialogSourceMixin(
       response = returnValue.value;
     }
 
+    const event = this.#event;
     this.close();
 
     switch (response) {
       case DELETE_ALL:
-        // eslint-disable-next-line no-undef
-        doTransaction("delete", event, calendar, null, null, extResponse);
+        window.doTransaction(
+          "delete",
+          event.parentItem,
+          event.calendar,
+          null,
+          null,
+          extResponse
+        );
         break;
       case DELETE_FOLLOWING:
         // TODO: Add functionality to only delete all following events.
@@ -754,13 +776,10 @@ export class CalendarDialog extends CalendarEventDialogSourceMixin(
       case DELETE_OCCURRENCE:
         if (isRecurring) {
           const eventCopy = event.parentItem.clone();
-          const recurrenceId = cal.createDateTime();
-          recurrenceId.nativeTime = this.getAttribute("recurrence-id");
 
-          eventCopy.recurrenceInfo.removeOccurrenceAt(recurrenceId);
+          eventCopy.recurrenceInfo.removeOccurrenceAt(event.recurrenceId);
 
-          // eslint-disable-next-line no-undef
-          doTransaction(
+          window.doTransaction(
             "modify",
             eventCopy,
             eventCopy.calendar,
@@ -771,8 +790,14 @@ export class CalendarDialog extends CalendarEventDialogSourceMixin(
           break;
         }
 
-        // eslint-disable-next-line no-undef
-        doTransaction("delete", event, calendar, null, null, extResponse);
+        window.doTransaction(
+          "delete",
+          event,
+          event.calendar,
+          null,
+          null,
+          extResponse
+        );
         break;
       case CANCEL:
         break;
@@ -787,14 +812,10 @@ export class CalendarDialog extends CalendarEventDialogSourceMixin(
    * calendar.event.createEditDialog.enabled pref is true.
    */
   async #editEvent() {
-    const calendar = cal.manager.getCalendarById(
-      this.getAttribute("calendar-id")
-    );
-    let event = await calendar.getItem(this.getAttribute("event-id"));
     const isRecurring =
       this.hasAttribute("recurrence-id") &&
-      !!event.recurrenceInfo &&
-      countOccurrences(event) != 1;
+      !!this.#event.parentItem.recurrenceInfo &&
+      countOccurrences(this.#event) != 1;
 
     const CANCEL = 0;
     const EDIT_OCCURRENCE = 1;
@@ -814,24 +835,18 @@ export class CalendarDialog extends CalendarEventDialogSourceMixin(
       response = returnValue.value;
     }
 
+    const event = this.#event;
     this.close();
 
     switch (response) {
       case EDIT_ALL:
-        // eslint-disable-next-line no-undef
-        modifyEventWithDialog(event, false);
+        window.modifyEventWithDialog(event.parentItem, false);
         break;
       case EDIT_FOLLOWING:
         // TODO: Add functionality to only edit all following events.
         break;
       case EDIT_OCCURRENCE: {
-        // Get the occurrence that will be edited.
-        const recurrenceId = cal.createDateTime();
-        recurrenceId.nativeTime = this.getAttribute("recurrence-id");
-        event = event.recurrenceInfo.getOccurrenceFor(recurrenceId);
-
-        // eslint-disable-next-line no-undef
-        modifyEventWithDialog(event, false);
+        window.modifyEventWithDialog(event, false);
         break;
       }
       case CANCEL:
@@ -853,9 +868,15 @@ export class CalendarDialog extends CalendarEventDialogSourceMixin(
     });
 
     try {
-      await this.#applyNewEvent(newEvent);
+      if (
+        !(await this.#applyNewEvent(newEvent)) ||
+        this.#event?.hashId !== newEvent.hashId
+      ) {
+        // Displayed event changed during the transaction.
+        return;
+      }
       this.#reminders = reminders;
-    } catch (error) {
+    } catch {
       // Reset reminders to original list of reminders in case of error.
       this.querySelector("calendar-dialog-reminders-row").setReminders(
         this.#reminders

@@ -114,8 +114,6 @@
 #include "nsMailHeaders.h"
 #include "nsMimeStringResources.h"
 #include "nsMimeTypes.h"
-#include "nsMsgCompUtils.h"
-#include "nsMsgUtils.h"
 #include "nsString.h"
 #include "nsURLHelper.h"
 #include "plstr.h"
@@ -141,16 +139,26 @@ class MimeHashValue {
   char* m_url;
 };
 
+// Returns the base URI given by the Content-Base header of `headers`, or
+// failing that, by Content-Location if `useLocation` is set.
+static already_AddRefed<nsIURI> GetBaseURI(MimeHeaders* headers,
+                                           bool useLocation) {
+  char* spec = MimeHeaders_get_base_url(headers, useLocation);
+  if (!spec) {
+    return nullptr;
+  }
+  nsCOMPtr<nsIURI> uri;
+  nsresult rv = nsMimeNewURI(getter_AddRefs(uri), spec, nullptr);
+  PR_Free(spec);
+  if (NS_FAILED(rv)) {
+    return nullptr;
+  }
+  return uri.forget();
+}
+
 static int MimeMultipartRelated_initialize(MimeObject* obj) {
   MimeMultipartRelated* relobj = (MimeMultipartRelated*)obj;
-  relobj->base_url =
-      MimeHeaders_get(obj->headers, HEADER_CONTENT_BASE, false, false);
-  /* rhp: need this for supporting Content-Location */
-  if (!relobj->base_url) {
-    relobj->base_url =
-        MimeHeaders_get(obj->headers, HEADER_CONTENT_LOCATION, false, false);
-  }
-  /* rhp: need this for supporting Content-Location */
+  relobj->base_uri = GetBaseURI(obj->headers, true);
 
   /* I used to have code here to test if the type was text/html.  Then I
      added multipart/alternative as being OK, too.  Then I found that the
@@ -165,8 +173,6 @@ static int MimeMultipartRelated_initialize(MimeObject* obj) {
 
   if (!relobj->hash) return MIME_OUT_OF_MEMORY;
 
-  relobj->input_file_stream = nullptr;
-  relobj->output_file_stream = nullptr;
   relobj->is_part_in_hidden_alternative = false;
   relobj->rawtext_end = nullptr;
   relobj->rawtext_end_matched = 0;
@@ -185,46 +191,14 @@ static int mime_multipart_related_nukehash(PLHashEntry* table, int indx,
 
 static void MimeMultipartRelated_finalize(MimeObject* obj) {
   MimeMultipartRelated* relobj = (MimeMultipartRelated*)obj;
-  PR_FREEIF(relobj->base_url);
+  relobj->base_uri = nullptr;
   PR_FREEIF(relobj->curtag);
-  if (relobj->buffered_hdrs) {
-    PR_FREEIF(relobj->buffered_hdrs->all_headers);
-    PR_FREEIF(relobj->buffered_hdrs->heads);
-    PR_FREEIF(relobj->buffered_hdrs);
-  }
-  PR_FREEIF(relobj->head_buffer);
-  relobj->head_buffer_fp = 0;
-  relobj->head_buffer_size = 0;
   if (relobj->hash) {
     PL_HashTableEnumerateEntries(relobj->hash, mime_multipart_related_nukehash,
                                  NULL);
     PL_HashTableDestroy(relobj->hash);
     relobj->hash = NULL;
   }
-
-  if (relobj->input_file_stream) {
-    relobj->input_file_stream->Close();
-    relobj->input_file_stream = nullptr;
-  }
-
-  if (relobj->output_file_stream) {
-    relobj->output_file_stream->Close();
-    relobj->output_file_stream = nullptr;
-  }
-
-  if (relobj->file_buffer) {
-    relobj->file_buffer->Remove(false);
-    relobj->file_buffer = nullptr;
-  }
-
-  for (int i = 0; i < relobj->child_bufs_count; i++) {
-    if (relobj->child_bufs[i]) MimePartBufferDestroy(relobj->child_bufs[i]);
-    MimeHeaders_free(relobj->child_hdrs[i]);
-  }
-  PR_FREEIF(relobj->child_bufs);
-  PR_FREEIF(relobj->child_hdrs);
-  PR_FREEIF(relobj->child_objs);
-  relobj->child_bufs_count = 0;
 
   if (relobj->headobj) {
     // In some error conditions when MimeMultipartRelated_parse_eof() isn't run
@@ -305,37 +279,18 @@ static bool MimeThisIsStartPart(MimeObject* obj, MimeObject* child) {
 }
 /* rhp - gotta support the "start" parameter */
 
-char* MakeAbsoluteURL(char* base_url, char* relative_url) {
-  char* retString = nullptr;
-  nsIURI* base = nullptr;
-  nsIURI* url = nullptr;
-  auto releaseUris = mozilla::MakeScopeExit([&] {
-    NS_IF_RELEASE(url);
-    NS_IF_RELEASE(base);
-  });
+static char* MakeAbsoluteURL(nsIURI* base, const char* relative_url) {
+  if (!relative_url) return nullptr;
+  if (!base) return PL_strdup(relative_url);
 
-  // if either is NULL, just return the relative if safe...
-  if (!base_url || !relative_url) {
-    if (!relative_url) return nullptr;
-
-    return PL_strdup(relative_url);
-  }
-
-  nsresult err = nsMimeNewURI(&base, base_url, nullptr);
-  if (NS_FAILED(err)) return nullptr;
+  nsCOMPtr<nsIURI> url;
+  nsresult rv = nsMimeNewURI(getter_AddRefs(url), relative_url, base);
+  if (NS_FAILED(rv)) return nullptr;
 
   nsAutoCString spec;
-
-  err = nsMimeNewURI(&url, relative_url, base);
-  if (NS_FAILED(err)) return nullptr;
-
-  err = url->GetSpec(spec);
-  if (NS_FAILED(err)) {
-    return nullptr;
-  }
-  retString = ToNewCString(spec);
-
-  return retString;
+  rv = url->GetSpec(spec);
+  if (NS_FAILED(rv)) return nullptr;
+  return ToNewCString(spec);
 }
 
 // Rewrites the query of `spec` to carry `child`'s content type and filename,
@@ -426,12 +381,9 @@ static bool MimeMultipartRelated_output_child_p(MimeObject* obj,
       return !(obj->options && obj->options->decompose_file_p);
     }
 
-    char* base_url =
-        MimeHeaders_get(child->headers, HEADER_CONTENT_BASE, false, false);
+    nsCOMPtr<nsIURI> childBase = GetBaseURI(child->headers, false);
     char* absolute =
-        MakeAbsoluteURL(base_url ? base_url : relobj->base_url, location);
-
-    PR_FREEIF(base_url);
+        MakeAbsoluteURL(childBase ? childBase : relobj->base_uri, location);
     PR_Free(location);
     if (absolute) {
       nsAutoCString partnum;
@@ -524,24 +476,11 @@ static bool MimeMultipartRelated_output_child_p(MimeObject* obj,
     /* Ah-hah!  We're the head object.  */
     relobj->head_loaded = true;
     relobj->headobj = child;
-    relobj->buffered_hdrs = MimeHeaders_copy(child->headers);
-    char* base_url =
-        MimeHeaders_get(child->headers, HEADER_CONTENT_BASE, false, false);
-    if (!base_url) {
-      base_url = MimeHeaders_get(child->headers, HEADER_CONTENT_LOCATION, false,
-                                 false);
-    }
-
-    if (base_url) {
-      /* If the head object has a base_url associated with it, use
-         that instead of any base_url that may have been associated
-         with the multipart/related. */
-      PR_FREEIF(relobj->base_url);
-      nsCOMPtr<nsIURI> url;
-      nsresult rv = nsMimeNewURI(getter_AddRefs(url), base_url, nullptr);
-      if (NS_SUCCEEDED(rv)) {
-        relobj->base_url = base_url;
-      }
+    /* If the head object has a base URI associated with it, use
+       that instead of any base URI that may have been associated
+       with the multipart/related. */
+    if (nsCOMPtr<nsIURI> headBase = GetBaseURI(child->headers, true)) {
+      relobj->base_uri = headBase.forget();
     }
   }
   if (obj->options && !obj->options->write_html_p &&
@@ -593,137 +532,20 @@ static int MimeMultipartRelated_parse_child_line(MimeObject* obj,
       if (status < 0) return status;
     }
 
-    // In decompose mode, buffer non-head child content so we can replay it
-    // in parse_eof for parts the reader decides are visible attachments.
-    if (obj->options && obj->options->decompose_file_p) {
-      int idx = cont->nchildren - 1;
-      if (idx >= relobj->child_bufs_count) {
-        int oldcount = relobj->child_bufs_count;
-        int newcount = idx + 1;
-        auto newHdrs =
-            (MimeHeaders**)PR_Malloc(newcount * sizeof(MimeHeaders*));
-        auto newBufs = (MimePartBufferData**)PR_Malloc(
-            newcount * sizeof(MimePartBufferData*));
-        auto newObjs = (MimeObject**)PR_Malloc(newcount * sizeof(MimeObject*));
-        if (!newHdrs || !newBufs || !newObjs) {
-          PR_FREEIF(newHdrs);
-          PR_FREEIF(newBufs);
-          PR_FREEIF(newObjs);
-          return MIME_OUT_OF_MEMORY;
-        }
-        for (int i = 0; i < oldcount; i++) {
-          newHdrs[i] = relobj->child_hdrs[i];
-          newBufs[i] = relobj->child_bufs[i];
-          newObjs[i] = relobj->child_objs[i];
-        }
-        for (int i = oldcount; i < newcount; i++) {
-          newHdrs[i] = nullptr;
-          newBufs[i] = nullptr;
-          newObjs[i] = nullptr;
-        }
-        PR_FREEIF(relobj->child_hdrs);
-        PR_FREEIF(relobj->child_bufs);
-        PR_FREEIF(relobj->child_objs);
-        relobj->child_hdrs = newHdrs;
-        relobj->child_bufs = newBufs;
-        relobj->child_objs = newObjs;
-        relobj->child_bufs_count = newcount;
-      }
-      if (!relobj->child_bufs[idx]) {
-        relobj->child_bufs[idx] = MimePartBufferCreate();
-        relobj->child_hdrs[idx] = MimeHeaders_copy(kid->headers);
-        relobj->child_objs[idx] = kid;
-      }
-      return MimePartBufferWrite(relobj->child_bufs[idx], line, length);
+    if (!obj->options || !obj->options->decompose_file_p) {
+      if (kid->output_p)
+        return ((MimeMultipartClass*)&MIME_SUPERCLASS)
+            ->parse_child_line(obj, line, length, first_line_p);
+      return 0;
     }
-    if (kid->output_p)
-      return ((MimeMultipartClass*)&MIME_SUPERCLASS)
-          ->parse_child_line(obj, line, length, first_line_p);
-    return 0;
   }
 
-  /* Buffer this up (###tw much code duplication from mimemalt.c) */
-  /* If we don't yet have a buffer (either memory or file) try and make a
-     memory buffer. */
-  if (!relobj->head_buffer && !relobj->file_buffer) {
-    int target_size = 1024 * 50; /* try for 50k */
-    while (target_size > 0) {
-      relobj->head_buffer = (char*)PR_MALLOC(target_size);
-      if (relobj->head_buffer) break; /* got it! */
-      target_size -= (1024 * 5);      /* decrease it and try again */
-    }
-
-    if (relobj->head_buffer) {
-      relobj->head_buffer_size = target_size;
-    } else {
-      relobj->head_buffer_size = 0;
-    }
-
-    relobj->head_buffer_fp = 0;
-  }
-
-  nsresult rv;
-  /* Ok, if at this point we still don't have either kind of buffer, try and
-     make a file buffer. */
-  if (!relobj->head_buffer && !relobj->file_buffer) {
-    nsCOMPtr<nsIFile> file;
-    rv = nsMsgCreateTempFile("nsma", getter_AddRefs(file));
-    NS_ENSURE_SUCCESS(rv, -1);
-    relobj->file_buffer = file;
-
-    rv = MsgNewBufferedFileOutputStream(
-        getter_AddRefs(relobj->output_file_stream), relobj->file_buffer,
-        PR_WRONLY | PR_CREATE_FILE, 00600);
-    NS_ENSURE_SUCCESS(rv, -1);
-  }
-
-  PR_ASSERT(relobj->head_buffer || relobj->output_file_stream);
-
-  /* If this line will fit in the memory buffer, put it there.
-   */
-  if (relobj->head_buffer &&
-      relobj->head_buffer_fp + length < relobj->head_buffer_size) {
-    memcpy(relobj->head_buffer + relobj->head_buffer_fp, line, length);
-    relobj->head_buffer_fp += length;
-  } else {
-    /* Otherwise it won't fit; write it to the file instead. */
-
-    /* If the file isn't open yet, open it, and dump the memory buffer
-       to it. */
-    if (!relobj->output_file_stream) {
-      if (!relobj->file_buffer) {
-        nsCOMPtr<nsIFile> file;
-        rv = nsMsgCreateTempFile("nsma", getter_AddRefs(file));
-        NS_ENSURE_SUCCESS(rv, -1);
-        relobj->file_buffer = file;
-      }
-
-      nsresult rv = MsgNewBufferedFileOutputStream(
-          getter_AddRefs(relobj->output_file_stream), relobj->file_buffer,
-          PR_WRONLY | PR_CREATE_FILE, 00600);
-      NS_ENSURE_SUCCESS(rv, -1);
-
-      if (relobj->head_buffer && relobj->head_buffer_fp) {
-        uint32_t bytesWritten;
-        rv = relobj->output_file_stream->Write(
-            relobj->head_buffer, relobj->head_buffer_fp, &bytesWritten);
-        if (NS_FAILED(rv) || (bytesWritten < relobj->head_buffer_fp))
-          return MIME_UNABLE_TO_OPEN_TMP_FILE;
-      }
-
-      PR_FREEIF(relobj->head_buffer);
-      relobj->head_buffer_fp = 0;
-      relobj->head_buffer_size = 0;
-    }
-
-    /* Dump this line to the file. */
-    uint32_t bytesWritten;
-    rv = relobj->output_file_stream->Write(line, length, &bytesWritten);
-    if ((int32_t)bytesWritten < length || NS_FAILED(rv))
-      return MIME_UNABLE_TO_OPEN_TMP_FILE;
-  }
-
-  return 0;
+  // Buffer the head and, in decompose mode, the other children, to replay them
+  // in parse_eof.
+  relobj->child_bufs.EnsureLengthAtLeast(cont->nchildren);
+  auto& buf = relobj->child_bufs[cont->nchildren - 1];
+  if (!buf) buf.reset(MimePartBufferCreate());
+  return MimePartBufferWrite(buf.get(), line, length);
 }
 
 static int real_write(MimeMultipartRelated* relobj, const char* buf,
@@ -744,11 +566,16 @@ static int real_write(MimeMultipartRelated* relobj, const char* buf,
       return -1;
     }
 
+    // Likewise for the HTML body filter, which may be what called us.
     MimeDecoderData* old_decoder_data = mdd->decoder_data;
+    MimeConverterOutputCallback old_html_body_fn =
+        obj->options->decompose_html_body_fn;
     mdd->decoder_data = nullptr;
+    obj->options->decompose_html_body_fn = nullptr;
     int status = obj->options->decompose_file_output_fn(
         buf, size, MimeClosure(MimeClosure::isMimeDraftData, mdd));
     mdd->decoder_data = old_decoder_data;
+    obj->options->decompose_html_body_fn = old_html_body_fn;
     return status;
   } else {
     if (!closure) {
@@ -892,7 +719,7 @@ static int flush_tag(MimeMultipartRelated* relobj) {
         *ptr2 = '\0';
 
         /* Construct a URL out of the word. */
-        absolute = MakeAbsoluteURL(relobj->base_url, buf);
+        absolute = MakeAbsoluteURL(relobj->base_uri, buf);
 
         /* See if we have a mailbox part URL
            corresponding to this cid. */
@@ -925,7 +752,7 @@ static int flush_tag(MimeMultipartRelated* relobj) {
         *ptr2 = '\0';
 
         /* Construct a URL out of the word. */
-        absolute = MakeAbsoluteURL(relobj->base_url, buf);
+        absolute = MakeAbsoluteURL(relobj->base_uri, buf);
 
         /* See if we have a mailbox part URL
            corresponding to this cid. */
@@ -1140,17 +967,20 @@ static int MimeMultipartRelated_parse_eof(MimeObject* obj, bool abort_p) {
 
   if (!relobj->headobj) return 0;
 
-  ct =
-      (relobj->buffered_hdrs ? MimeHeaders_get(relobj->buffered_hdrs,
-                                               HEADER_CONTENT_TYPE, true, false)
-                             : 0);
+  ct = MimeHeaders_get(relobj->headobj->headers, HEADER_CONTENT_TYPE, true,
+                       false);
   dct = (((MimeMultipartClass*)obj->clazz)->default_part_type);
 
   relobj->real_output_fn = obj->options->output_fn;
   relobj->real_output_closure = obj->options->output_closure;
+  // Set already if we're in the multipart root of another multipart/related.
+  auto outerHtmlBodyFn = obj->options->decompose_html_body_fn;
+  auto outerHtmlBodyClosure = obj->options->decompose_html_body_closure;
   auto restoreOutput = mozilla::MakeScopeExit([&] {
     obj->options->output_fn = relobj->real_output_fn;
     obj->options->output_closure = relobj->real_output_closure;
+    obj->options->decompose_html_body_fn = outerHtmlBodyFn;
+    obj->options->decompose_html_body_closure = outerHtmlBodyClosure;
   });
 
   obj->options->output_fn = mime_multipart_related_output_fn;
@@ -1158,7 +988,7 @@ static int MimeMultipartRelated_parse_eof(MimeObject* obj, bool abort_p) {
       MimeClosure(MimeClosure::isMimeMultipartRelated, relobj);
 
   body = mime_create(((ct && *ct) ? ct : (dct ? dct : TEXT_HTML)),
-                     relobj->buffered_hdrs, obj->options, false,
+                     relobj->headobj->headers, obj->options, false,
                      mime_child_part_depth(obj));
 
   PR_FREEIF(ct);
@@ -1167,6 +997,8 @@ static int MimeMultipartRelated_parse_eof(MimeObject* obj, bool abort_p) {
     return status;
   }
   // replace the existing head object with the new object
+  MimePartBufferData* headBuf = nullptr;
+  relobj->child_bufs.EnsureLengthAtLeast(cont->nchildren);
   for (int iChild = 0; iChild < cont->nchildren; iChild++) {
     if (cont->children[iChild] == relobj->headobj) {
       // cleanup of the headobj is performed explicitly in our finalizer now
@@ -1174,6 +1006,7 @@ static int MimeMultipartRelated_parse_eof(MimeObject* obj, bool abort_p) {
       cont->children[iChild] = body;
       body->parent = obj;
       body->options = obj->options;
+      headBuf = relobj->child_bufs[iChild].get();
     }
   }
 
@@ -1185,11 +1018,21 @@ static int MimeMultipartRelated_parse_eof(MimeObject* obj, bool abort_p) {
   body->dontShowAsAttachment =
       body->clazz->displayable_inline_p(body->clazz, body->headers);
 
-  if (obj->options && obj->options->decompose_file_p &&
-      obj->options->decompose_file_init_fn &&
-      (relobj->file_buffer || relobj->head_buffer)) {
+  // A multipart may hold attachments next to the body, so let it decompose its
+  // children itself, and only intercept the HTML body.
+  const bool decompose = obj->options->decompose_file_p;
+  const bool headDecomposesChildren =
+      decompose && mime_typep(body, (MimeObjectClass*)&mimeMultipartClass);
+
+  if (headDecomposesChildren) {
+    // Display output must not end up in the files of the children.
+    obj->options->output_fn = nullptr;
+    obj->options->decompose_html_body_fn = mime_multipart_related_output_fn;
+    obj->options->decompose_html_body_closure =
+        MimeClosure(MimeClosure::isMimeMultipartRelated, relobj);
+  } else if (decompose && headBuf) {
     status = obj->options->decompose_file_init_fn(obj->options->stream_closure,
-                                                  relobj->buffered_hdrs);
+                                                  body->headers);
     if (status < 0) return status;
   }
 
@@ -1209,61 +1052,12 @@ static int MimeMultipartRelated_parse_eof(MimeObject* obj, bool abort_p) {
   status = body->clazz->parse_begin(body);
   if (status < 0) return status;
 
-  if (relobj->head_buffer) {
-    /* Read it out of memory. */
-    PR_ASSERT(!relobj->file_buffer && !relobj->input_file_stream);
-
-    status =
-        body->clazz->parse_buffer(relobj->head_buffer, relobj->head_buffer_fp,
-                                  MimeClosure(MimeClosure::isMimeObject, body));
-  } else if (relobj->file_buffer) {
-    /* Read it off disk. */
-    char* buf;
-
-    PR_ASSERT(relobj->head_buffer_size == 0 && relobj->head_buffer_fp == 0);
-    PR_ASSERT(relobj->file_buffer);
-    if (!relobj->file_buffer) {
-      status = -1;
-      return status;
-    }
-
-    buf = (char*)PR_MALLOC(FILE_IO_BUFFER_SIZE);
-    if (!buf) {
-      status = MIME_OUT_OF_MEMORY;
-      return status;
-    }
-    auto freeBuffer = mozilla::MakeScopeExit([buf] { PR_Free(buf); });
-
-    // First, close the output file to open the input file!
-    if (relobj->output_file_stream) relobj->output_file_stream->Close();
-
-    nsresult rv = NS_NewLocalFileInputStream(
-        getter_AddRefs(relobj->input_file_stream), relobj->file_buffer);
-    if (NS_FAILED(rv)) {
-      status = MIME_UNABLE_TO_OPEN_TMP_FILE;
-      return status;
-    }
-
-    while (1) {
-      uint32_t bytesRead = 0;
-      rv = relobj->input_file_stream->Read(buf, FILE_IO_BUFFER_SIZE - 1,
-                                           &bytesRead);
-      if (NS_FAILED(rv) || !bytesRead) {
-        status = NS_FAILED(rv) ? -1 : 0;
-        break;
-      } else {
-        /* It would be really nice to be able to yield here, and let
-           some user events and other input sources get processed.
-           Oh well. */
-
-        status = body->clazz->parse_buffer(
-            buf, bytesRead, MimeClosure(MimeClosure::isMimeObject, body));
-        if (status < 0) break;
-      }
-    }
+  if (headBuf) {
+    MimePartBufferClose(headBuf);
+    status = MimePartBufferRead(headBuf, body->clazz->parse_buffer,
+                                MimeClosure(MimeClosure::isMimeObject, body));
+    if (status < 0) return status;
   }
-
-  if (status < 0) return status;
 
   /* Done parsing. */
   status = body->clazz->parse_eof(body, false);
@@ -1274,9 +1068,7 @@ static int MimeMultipartRelated_parse_eof(MimeObject* obj, bool abort_p) {
   // Close the head part's decompose stream before replaying children,
   // because decompose_init_count is a nesting counter and each child
   // needs its own top-level init/output/close cycle.
-  if (obj->options && obj->options->decompose_file_p &&
-      obj->options->decompose_file_close_fn &&
-      (relobj->file_buffer || relobj->head_buffer)) {
+  if (decompose && headBuf && !headDecomposesChildren) {
     status =
         obj->options->decompose_file_close_fn(obj->options->stream_closure);
     if (status < 0) return status;
@@ -1285,22 +1077,20 @@ static int MimeMultipartRelated_parse_eof(MimeObject* obj, bool abort_p) {
   // After replaying the head, attachment visibility for related children is
   // finalized. Replay buffered non-head children only for parts that would
   // still be displayed as attachments in the viewer.
-  if (obj->options && obj->options->decompose_file_p &&
-      obj->options->decompose_file_init_fn &&
-      obj->options->decompose_file_output_fn &&
-      obj->options->decompose_file_close_fn) {
-    for (int i = 0; i < relobj->child_bufs_count; i++) {
-      if (!relobj->child_bufs[i] || !relobj->child_objs[i]) continue;
-      if (relobj->child_objs[i]->dontShowAsAttachment) continue;
+  if (decompose) {
+    obj->options->decompose_html_body_fn = nullptr;
+    for (int i = 0; i < cont->nchildren; i++) {
+      MimeObject* child = cont->children[i];
+      MimePartBufferData* buf = relobj->child_bufs[i].get();
+      if (!buf || child == body || child->dontShowAsAttachment) continue;
 
-      MimePartBufferClose(relobj->child_bufs[i]);
+      MimePartBufferClose(buf);
 
       status = obj->options->decompose_file_init_fn(
-          obj->options->stream_closure, relobj->child_hdrs[i]);
+          obj->options->stream_closure, child->headers);
       if (status < 0) return status;
 
-      status = MimePartBufferRead(relobj->child_bufs[i],
-                                  obj->options->decompose_file_output_fn,
+      status = MimePartBufferRead(buf, obj->options->decompose_file_output_fn,
                                   obj->options->stream_closure);
       if (status < 0) return status;
 

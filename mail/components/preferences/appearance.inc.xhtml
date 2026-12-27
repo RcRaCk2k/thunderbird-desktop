@@ -40,6 +40,28 @@
                  class="tip-caption"/>
   </html:fieldset>
 
+  <html:fieldset id="darkModeGroup" data-category="paneAppearance">
+    <html:legend data-l10n-id="dark-mode-message-body-legend"></html:legend>
+    <checkbox id="darkReader"
+              data-l10n-id="dark-mode-show-messages-checkbox"
+              preference="mail.dark-reader.enabled"/>
+    <description data-l10n-id="dark-mode-show-messages-description"
+                 class="tip-caption indent"/>
+    <checkbox id="darkReaderToggle"
+              data-l10n-id="dark-mode-toggle-button-checkbox"
+              preference="mail.dark-reader.show-toggle"/>
+    <description data-l10n-id="dark-mode-toggle-button-description"
+                 class="tip-caption indent"/>
+  </html:fieldset>
+
+  <html:fieldset data-category="paneAppearance">
+    <html:legend data-l10n-id="appearance-themes-from-addons-legend"></html:legend>
+    <hbox>
+      <button id="findAndManageThemesButton" is="highlightable-button"
+              data-l10n-id="appearance-find-and-manage-themes-button"></button>
+    </hbox>
+  </html:fieldset>
+
   <html:fieldset id="layoutGroup" data-category="paneAppearance">
     <html:legend data-l10n-id="window-layout-legend"></html:legend>
     <hbox>
@@ -59,6 +81,59 @@
         <description data-l10n-id="auto-hide-tabbar-second-tab-description"
                      class="tip-caption indent"/>
       </vbox>
+    </hbox>
+  </html:fieldset>
+
+  <html:fieldset id="scrollingGroup" data-category="paneAppearance">
+    <html:legend data-l10n-id="scrolling-legend"></html:legend>
+    <hbox>
+      <vbox>
+        <checkbox
+          id="useAutoScroll"
+          aria-describedby="useAutoScrollDescription"
+          data-l10n-id="enable-autoscroll-label"
+          preference="general.autoScroll"
+        />
+        <description
+          id="useAutoScrollDescription"
+          class="indent tip-caption"
+          data-l10n-id="enable-autoscroll-description"
+        />
+      </vbox>
+    </hbox>
+    <hbox>
+      <vbox>
+        <checkbox
+          id="useSmoothScrolling"
+          aria-describedby="useSmoothScrollingDescription"
+          data-l10n-id="appearance-smooth-scrolling-label"
+          preference="general.smoothScroll"
+        />
+        <description
+          id="useSmoothScrollingDescription"
+          class="indent tip-caption"
+          data-l10n-id="smooth-scrolling-description"
+        />
+      </vbox>
+    </hbox>
+#ifdef MOZ_WIDGET_GTK
+    <hbox>
+      <checkbox
+        id="useOverlayScrollbars"
+        data-l10n-id="browsing-gtk-use-non-overlay-scrollbars"
+        preference="widget.gtk.overlay-scrollbars.enabled"
+      />
+      <spacer flex="1"/>
+    </hbox>
+#endif
+  </html:fieldset>
+
+  <html:fieldset id="performanceAndMotionGroup" data-category="paneAppearance">
+    <html:legend data-l10n-id="performance-and-motion-legend"></html:legend>
+    <hbox>
+      <checkbox id="allowHWAccel"
+                preference="layers.acceleration.disabled"
+                data-l10n-id="appearance-allow-graphics-accel" />
     </hbox>
   </html:fieldset>
 

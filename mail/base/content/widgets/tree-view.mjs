@@ -9,7 +9,6 @@ const { XULStoreUtils } = ChromeUtils.importESModule(
   "resource:///modules/XULStoreUtils.sys.mjs"
 );
 
-// eslint-disable-next-line import-x/no-unassigned-import
 import "chrome://messenger/content/pane-splitter.mjs";
 import { TreeSelection } from "chrome://messenger/content/TreeSelection.mjs";
 
@@ -1300,35 +1299,59 @@ export class BaseTreeView extends HTMLElement {
   }
 
   /**
-   * Scroll the row at `index` to the most reasonable position after
-   * `expandRowAtIndex(index)` has been called.
+   * Scrolls to show rows of an expanded branch.
+   * Keeps the row at `index` visible.
    *
-   * @param {integer} index
-   * @param {integer} addedRows - the number of rows that were added by
-   *   `expandRowAtIndex(index)`
-   * @param {boolean} [dummyScrollNeeded=false] - this may be necessary in
-   *   certain cases.
-   * @param {integer} [firstIndex=index] - the index of the first row of the
-   *   expanded branch.
+   * @param {integer} index - The index of the row to keep visible.
+   * @param {integer} rowCount - The number of rows in the expanded branch,
+   *   not including the root row.
+   * @param {boolean} [dummyScrollNeeded=false] - Reset the scroll destination
+   *   before scrolling to reveal rows at the end of the branch.
+   * @param {integer} [rootIndex=index] - The index of the root row in the
+   *   branch.
+   * @param {integer} [visibleTop=this.scrollTop] - The scroll position to use
+   *   when calculating if we need to scroll (or the current scroll position
+   *   if not given). This can be used if something else might cause
+   *   scrolling immediately before calling this function.
    */
   scrollExpandedRowIntoView(
     index,
-    addedRows,
+    rowCount,
     dummyScrollNeeded = false,
-    firstIndex = index
+    rootIndex = index,
+    visibleTop = this.scrollTop
   ) {
     const rowHeight = this._rowElementClass.ROW_HEIGHT;
     const visibleHeight = this.#calculateVisibleHeight();
+    const visibleBottom = visibleTop + visibleHeight;
+
+    const topOfFirstRow = rowHeight * rootIndex;
+    const topOfRow = rowHeight * index;
+    const bottomOfRow = topOfRow + rowHeight;
     const bottomOfLastRow =
       rowHeight *
         (index +
           Math.min(
-            addedRows - index + firstIndex,
+            rowCount - index + rootIndex,
             this._calculateVisibleRowCount() - 1
           )) +
       rowHeight;
-    const topOfFirstRow = rowHeight * index;
-    if (bottomOfLastRow > this.scrollTop + visibleHeight) {
+
+    // The position we will scroll to at the end of the function.
+    let newScrollTop;
+
+    if (
+      topOfRow >= visibleTop &&
+      bottomOfRow <= visibleBottom &&
+      topOfFirstRow <= visibleTop &&
+      bottomOfLastRow >= visibleBottom
+    ) {
+      // The row is visible and the branch doesn't fit, do nothing.
+      return;
+    }
+
+    if (topOfRow >= visibleTop && bottomOfLastRow > visibleBottom) {
+      // We need to scroll down.
       if (dummyScrollNeeded) {
         // Expanding a thread near the bottom of the view right
         // after collapsing results in the exact same scrolling
@@ -1337,10 +1360,23 @@ export class BaseTreeView extends HTMLElement {
         // So we reset it by doing a dummy scroll before.
         this.scrollTo({ top: 0 });
       }
-      this.scrollTo({
-        top: Math.min(topOfFirstRow, bottomOfLastRow - visibleHeight),
-        behavior: "auto",
-      });
+
+      // Scroll so the bottom row is at the bottom, but keep the root row and the
+      // selected row visible. If they don't both fit, scroll no further than the
+      // selected row at the top.
+      newScrollTop = Math.min(
+        bottomOfLastRow - visibleHeight,
+        bottomOfRow - topOfFirstRow <= visibleHeight ? topOfFirstRow : topOfRow
+      );
+    } else if (topOfFirstRow < visibleTop) {
+      // We need to scroll up. Scroll so both the top row and the selected row
+      // are visible. If that's not possible, scroll so the selected row is at
+      // the bottom.
+      newScrollTop = Math.max(topOfFirstRow, bottomOfRow - visibleHeight);
+    }
+
+    if (newScrollTop !== undefined) {
+      this.scrollTo({ top: newScrollTop, behavior: "auto" });
     }
   }
 
@@ -2228,9 +2264,11 @@ class TreeViewTable extends HTMLTableElement {
    * @param {ColumnDef[]} columns - The array of columns to generate.
    */
   setColumns(columns) {
+    this.header.rememberColumnWidths(false);
     this.columns = columns;
     this.header.setColumns();
     this.#updateView();
+    this.header.rememberColumnWidths(true);
   }
 
   /**
@@ -2241,8 +2279,13 @@ class TreeViewTable extends HTMLTableElement {
    * only update the column visibility without generating new elements.
    */
   updateColumns(columns) {
+    for (const column of columns) {
+      const headerCell = this.querySelector(`#${column.id}`);
+      headerCell?.style.setProperty(`--${column.id}Splitter-width`, null);
+    }
     this.columns = columns;
     this.#updateView();
+    this.header.rememberColumnWidths(true);
   }
 
   /**
@@ -2297,6 +2340,7 @@ class TreeViewTable extends HTMLTableElement {
       return;
     }
 
+    this.header.rememberColumnWidths(false);
     for (let column of columnsWidths.split(",")) {
       column = column.split(":");
       this.querySelector(`#${column[0]}`)?.style.setProperty(
@@ -2304,6 +2348,7 @@ class TreeViewTable extends HTMLTableElement {
         `${column[1]}px`
       );
     }
+    this.header.rememberColumnWidths(true);
   }
 
   /**
@@ -2395,6 +2440,7 @@ class TreeViewTableHeader extends HTMLTableSectionElement {
     this.addEventListener("dragend", this);
     this.addEventListener("drop", this);
     this.addEventListener("splitter-resizing", this);
+    this.addEventListener("splitter-resized", this);
 
     // Watch and remember the height of the header so we don't have to fetch
     // it every time TreeView's visible height calculation runs.
@@ -2407,7 +2453,7 @@ class TreeViewTableHeader extends HTMLTableSectionElement {
         this._height = this.clientHeight;
       }
 
-      this.#rememberColumnWidths(true);
+      this.rememberColumnWidths(true);
     });
     this.#resizeObserver.observe(this);
 
@@ -2530,7 +2576,10 @@ class TreeViewTableHeader extends HTMLTableSectionElement {
         this.#onDrop(event);
         break;
       case "splitter-resizing":
-        this.#rememberColumnWidths(false);
+        this.rememberColumnWidths(false);
+        break;
+      case "splitter-resized":
+        this.rememberColumnWidths(true);
         break;
     }
   }
@@ -2717,6 +2766,11 @@ class TreeViewTableHeader extends HTMLTableSectionElement {
         },
       })
     );
+    // If the "reorder-columns" handler rebuilt the header, `cell` is no longer
+    // in the document and the "dragend" event fired at it won't reach us.
+    if (!cell.isConnected) {
+      this.#onDragEnd();
+    }
     event.preventDefault();
   }
 
@@ -2726,6 +2780,10 @@ class TreeViewTableHeader extends HTMLTableSectionElement {
    * free space when columns are being resized. Instead, it will all be added
    * to the last resizable column.
    *
+   * Unless a column is being resized or the columns are being rearranged,
+   * widths should be remembered as percentage values, so that when resizing
+   * occurs, widths are already known relative to the total width.
+   *
    * The values set here are temporarily set on the header cells, not saved to
    * `column.width` or persisted in the XUL store.
    *
@@ -2733,7 +2791,7 @@ class TreeViewTableHeader extends HTMLTableSectionElement {
    *   percentage values instead of pixel values. This should be used where
    *   all columns are being resized at once (i.e. the widget is resizing).
    */
-  #rememberColumnWidths(relativeWidths) {
+  rememberColumnWidths(relativeWidths) {
     if (!this.parentNode.columns || this.clientWidth == 0) {
       return;
     }

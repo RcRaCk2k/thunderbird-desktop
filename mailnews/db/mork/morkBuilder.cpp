@@ -84,8 +84,6 @@ morkBuilder::~morkBuilder()  // assert CloseBuilder() executed earlier
   MORK_ASSERT(mBuilder_Row == 0);
   MORK_ASSERT(mBuilder_Table == 0);
   MORK_ASSERT(mBuilder_Cell == 0);
-  MORK_ASSERT(mBuilder_RowSpace == 0);
-  MORK_ASSERT(mBuilder_AtomSpace == 0);
 }
 
 /*public non-poly*/
@@ -106,14 +104,6 @@ morkBuilder::morkBuilder(morkEnv* ev, const morkUsage& inUsage,
       mBuilder_Cell(0)
 
       ,
-      mBuilder_RowSpace(0),
-      mBuilder_AtomSpace(0)
-
-      ,
-      mBuilder_OidAtomSpace(0),
-      mBuilder_ScopeAtomSpace(0)
-
-      ,
       mBuilder_PortForm(0),
       mBuilder_PortRowScope((mork_scope)'r'),
       mBuilder_PortAtomScope((mork_scope)'v')
@@ -127,8 +117,7 @@ morkBuilder::morkBuilder(morkEnv* ev, const morkUsage& inUsage,
       ,
       mBuilder_TablePriority(morkPriority_kLo),
       mBuilder_TableIsUnique(morkBool_kFalse),
-      mBuilder_TableIsVerbose(morkBool_kFalse),
-      mBuilder_TablePadByte(0)
+      mBuilder_TableIsVerbose(morkBool_kFalse)
 
       ,
       mBuilder_RowForm(0),
@@ -170,16 +159,6 @@ morkBuilder::morkBuilder(morkEnv* ev, const morkUsage& inUsage,
     morkTable::SlotStrongTable((morkTable*)0, ev, &mBuilder_Table);
     morkStore::SlotWeakStore((morkStore*)0, ev, &mBuilder_Store);
 
-    morkRowSpace::SlotStrongRowSpace((morkRowSpace*)0, ev, &mBuilder_RowSpace);
-
-    morkAtomSpace::SlotStrongAtomSpace((morkAtomSpace*)0, ev,
-                                       &mBuilder_AtomSpace);
-
-    morkAtomSpace::SlotStrongAtomSpace((morkAtomSpace*)0, ev,
-                                       &mBuilder_OidAtomSpace);
-
-    morkAtomSpace::SlotStrongAtomSpace((morkAtomSpace*)0, ev,
-                                       &mBuilder_ScopeAtomSpace);
     this->CloseParser(ev);
     this->MarkShut();
   } else
@@ -188,10 +167,6 @@ morkBuilder::morkBuilder(morkEnv* ev, const morkUsage& inUsage,
 
 // } ===== end morkNode methods =====
 // ````` ````` ````` ````` `````
-
-/*static*/ void morkBuilder::NonBuilderTypeError(morkEnv* ev) {
-  ev->NewError("non morkBuilder");
-}
 
 /*static*/ void morkBuilder::NilBuilderCellError(morkEnv* ev) {
   ev->NewError("nil mBuilder_Cell");
@@ -209,24 +184,6 @@ morkBuilder::morkBuilder(morkEnv* ev, const morkUsage& inUsage,
   ev->NewError("column space != 'c'");
 }
 
-void morkBuilder::LogGlitch(morkEnv* ev, const morkGlitch& inGlitch,
-                            const char* inKind) {
-  MORK_USED_2(inGlitch, inKind);
-  ev->NewWarning("parsing glitch");
-}
-
-/*virtual*/ void morkBuilder::MidToYarn(
-    morkEnv* ev,
-    const morkMid& inMid,  // typically an alias to concat with strings
-    mdbYarn* outYarn)
-// The parser might ask that some aliases be turned into yarns, so they
-// can be concatenated into longer blobs under some circumstances.  This
-// is an alternative to using a long and complex callback for many parts
-// for a single cell value.
-{
-  mBuilder_Store->MidToYarn(ev, inMid, outYarn);
-}
-
 /*virtual*/ void morkBuilder::OnNewPort(morkEnv* ev, const morkPlace& inPlace)
 // mp:Start     ::= OnNewPort mp:PortItem* OnPortEnd
 // mp:PortItem  ::= mp:Content | mp:Group | OnPortGlitch
@@ -237,11 +194,6 @@ void morkBuilder::LogGlitch(morkEnv* ev, const morkGlitch& inGlitch,
   mBuilder_PortForm = 0;
   mBuilder_PortRowScope = (mork_scope)'r';
   mBuilder_PortAtomScope = (mork_scope)'v';
-}
-
-/*virtual*/ void morkBuilder::OnPortGlitch(morkEnv* ev,
-                                           const morkGlitch& inGlitch) {
-  this->LogGlitch(ev, inGlitch, "port");
 }
 
 /*virtual*/ void morkBuilder::OnPortEnd(morkEnv* ev, const morkSpan& inSpan)
@@ -271,11 +223,6 @@ void morkBuilder::LogGlitch(morkEnv* ev, const morkGlitch& inGlitch,
   }
 }
 
-/*virtual*/ void morkBuilder::OnGroupGlitch(morkEnv* ev,
-                                            const morkGlitch& inGlitch) {
-  this->LogGlitch(ev, inGlitch, "group");
-}
-
 /*virtual*/ void morkBuilder::OnGroupCommitEnd(morkEnv* ev,
                                                const morkSpan& inSpan) {
   MORK_USED_2(ev, inSpan);
@@ -288,20 +235,6 @@ void morkBuilder::LogGlitch(morkEnv* ev, const morkGlitch& inGlitch,
   MORK_USED_1(inSpan);
   // mParser_InGroup = morkBool_kFalse;
   ev->StubMethodOnlyError();
-}
-
-/*virtual*/ void morkBuilder::OnNewPortRow(morkEnv* ev,
-                                           const morkPlace& inPlace,
-                                           const morkMid& inMid,
-                                           mork_change inChange) {
-  MORK_USED_3(inMid, inPlace, inChange);
-  // mParser_InPortRow = morkBool_kTrue;
-  ev->StubMethodOnlyError();
-}
-
-/*virtual*/ void morkBuilder::OnPortRowGlitch(morkEnv* ev,
-                                              const morkGlitch& inGlitch) {
-  this->LogGlitch(ev, inGlitch, "port row");
 }
 
 /*virtual*/ void morkBuilder::OnPortRowEnd(morkEnv* ev,
@@ -339,11 +272,6 @@ void morkBuilder::LogGlitch(morkEnv* ev, const morkGlitch& inGlitch,
 
     if (inCutAllRows) table->CutAllRows(ev);
   }
-}
-
-/*virtual*/ void morkBuilder::OnTableGlitch(morkEnv* ev,
-                                            const morkGlitch& inGlitch) {
-  this->LogGlitch(ev, inGlitch, "table");
 }
 
 /*virtual*/ void morkBuilder::OnTableEnd(morkEnv* ev, const morkSpan& inSpan)
@@ -388,11 +316,6 @@ void morkBuilder::LogGlitch(morkEnv* ev, const morkGlitch& inGlitch,
 {
   MORK_USED_2(ev, inPlace);
   // mParser_InMeta = morkBool_kTrue;
-}
-
-/*virtual*/ void morkBuilder::OnMetaGlitch(morkEnv* ev,
-                                           const morkGlitch& inGlitch) {
-  this->LogGlitch(ev, inGlitch, "meta");
 }
 
 /*virtual*/ void morkBuilder::OnMetaEnd(morkEnv* ev, const morkSpan& inSpan)
@@ -471,11 +394,6 @@ void morkBuilder::LogGlitch(morkEnv* ev, const morkGlitch& inGlitch,
   }
 }
 
-/*virtual*/ void morkBuilder::OnRowGlitch(morkEnv* ev,
-                                          const morkGlitch& inGlitch) {
-  this->LogGlitch(ev, inGlitch, "row");
-}
-
 void morkBuilder::FlushBuilderCells(morkEnv* ev) {
   if (mBuilder_Row) {
     morkPool* pool = mBuilder_Store->StorePool();
@@ -521,11 +439,6 @@ void morkBuilder::FlushBuilderCells(morkEnv* ev) {
   mBuilder_CellAtomScope = mBuilder_DictAtomScope = mBuilder_PortAtomScope;
 }
 
-/*virtual*/ void morkBuilder::OnDictGlitch(morkEnv* ev,
-                                           const morkGlitch& inGlitch) {
-  this->LogGlitch(ev, inGlitch, "dict");
-}
-
 /*virtual*/ void morkBuilder::OnDictEnd(morkEnv* ev, const morkSpan& inSpan)
 // mp:Dict      ::= OnNewDict mp:DictItem* OnDictEnd
 {
@@ -545,32 +458,6 @@ void morkBuilder::FlushBuilderCells(morkEnv* ev) {
     mBuilder_Store->AddAlias(ev, mid, mBuilder_DictForm);
   } else
     ev->NewError("alias not in dict");
-}
-
-/*virtual*/ void morkBuilder::OnAliasGlitch(morkEnv* ev,
-                                            const morkGlitch& inGlitch) {
-  this->LogGlitch(ev, inGlitch, "alias");
-}
-
-morkCell* morkBuilder::AddBuilderCell(morkEnv* ev, const morkMid& inMid,
-                                      mork_change inChange) {
-  morkCell* outCell = 0;
-  mork_column column = inMid.mMid_Oid.mOid_Id;
-
-  if (ev->Good()) {
-    if (mBuilder_CellsVecFill >= morkBuilder_kCellsVecSize)
-      this->FlushBuilderCells(ev);
-    if (ev->Good()) {
-      if (mBuilder_CellsVecFill < morkBuilder_kCellsVecSize) {
-        mork_fill indx = mBuilder_CellsVecFill++;
-        outCell = mBuilder_CellsVec + indx;
-        outCell->SetColumnAndChange(column, inChange);
-        outCell->mCell_Atom = 0;
-      } else
-        ev->NewError("out of builder cells");
-    }
-  }
-  return outCell;
 }
 
 /*virtual*/ void morkBuilder::OnMinusCell(morkEnv* ev) {
@@ -679,11 +566,6 @@ morkCell* morkBuilder::AddBuilderCell(morkEnv* ev, const morkMid& inMid,
     } else
       ev->NewWarning("expected column scope");
   }
-}
-
-/*virtual*/ void morkBuilder::OnCellGlitch(morkEnv* ev,
-                                           const morkGlitch& inGlitch) {
-  this->LogGlitch(ev, inGlitch, "cell");
 }
 
 /*virtual*/ void morkBuilder::OnCellForm(morkEnv* ev,
@@ -824,65 +706,6 @@ morkCell* morkBuilder::AddBuilderCell(morkEnv* ev, const morkMid& inMid,
         }
       } else
         this->NonColumnSpaceScopeError(ev);
-    }
-  } else
-    this->NilBuilderCellError(ev);
-}
-
-/*virtual*/ void morkBuilder::OnRowMid(morkEnv* ev, const morkSpan& inSpan,
-                                       const morkMid& inMid)
-// mp:CellItem  ::= mp:Slot | OnCellForm | OnCellGlitch
-// mp:Slot      ::= OnValue | OnValueMid | OnRowMid | OnTableMid
-{
-  MORK_USED_1(inSpan);
-  morkStore* store = mBuilder_Store;
-  morkCell* cell = mBuilder_Cell;
-  if (cell) {
-    mdbOid rowOid = inMid.mMid_Oid;
-    if (inMid.mMid_Buf) {
-      if (!rowOid.mOid_Scope) store->MidToOid(ev, inMid, &rowOid);
-    } else if (!rowOid.mOid_Scope)
-      rowOid.mOid_Scope = mBuilder_RowRowScope;
-
-    if (ev->Good()) {
-      morkPool* pool = store->StorePool();
-      morkAtom* atom = pool->NewRowOidAtom(ev, rowOid, &store->mStore_Zone);
-      if (atom) {
-        cell->SetAtom(ev, atom, pool);
-        morkRow* row = store->OidToRow(ev, &rowOid);
-        if (row)  // found or created such a row?
-          row->AddRowGcUse(ev);
-      }
-    }
-  } else
-    this->NilBuilderCellError(ev);
-}
-
-/*virtual*/ void morkBuilder::OnTableMid(morkEnv* ev, const morkSpan& inSpan,
-                                         const morkMid& inMid)
-// mp:CellItem  ::= mp:Slot | OnCellForm | OnCellGlitch
-// mp:Slot      ::= OnValue | OnValueMid | OnRowMid | OnTableMid
-{
-  MORK_USED_1(inSpan);
-  morkStore* store = mBuilder_Store;
-  morkCell* cell = mBuilder_Cell;
-  if (cell) {
-    mdbOid tableOid = inMid.mMid_Oid;
-    if (inMid.mMid_Buf) {
-      if (!tableOid.mOid_Scope) store->MidToOid(ev, inMid, &tableOid);
-    } else if (!tableOid.mOid_Scope)
-      tableOid.mOid_Scope = mBuilder_RowRowScope;
-
-    if (ev->Good()) {
-      morkPool* pool = store->StorePool();
-      morkAtom* atom = pool->NewTableOidAtom(ev, tableOid, &store->mStore_Zone);
-      if (atom) {
-        cell->SetAtom(ev, atom, pool);
-        morkTable* table = store->OidToTable(ev, &tableOid,
-                                             /*optionalMetaRowOid*/ (mdbOid*)0);
-        if (table)  // found or created such a table?
-          table->AddTableGcUse(ev);
-      }
     }
   } else
     this->NilBuilderCellError(ev);

@@ -38,9 +38,11 @@ var gSearchResultsPane = {
     this.searchInput = document.getElementById("searchInput");
     if (!this.searchInput.hidden) {
       this.searchInput.addEventListener("input", this);
-      window.addEventListener("load", () => {
-        this.searchInput.focus();
-      });
+      // Focus the search input now, not on the window `load` event. A
+      // subdialog that opens before `load` delays `load` until the subdialog
+      // has loaded. Focus from the `load` listener then moves away from the
+      // subdialog.
+      this.searchInput.focus();
       // Initialize other panes in an idle callback.
       window.requestIdleCallback(() => this.initializeCategories());
     }
@@ -315,11 +317,9 @@ var gSearchResultsPane = {
           child.classList.remove("visually-hidden");
 
           // Show the preceding search-header if one exists.
-          const groupbox = child.closest("groupbox");
-          const groupHeader =
-            groupbox && groupbox.querySelector(".search-header");
-          if (groupHeader) {
-            groupHeader.hidden = false;
+          const searchHeader = child.closest("fieldset .search-header");
+          if (searchHeader) {
+            searchHeader.hidden = false;
           }
 
           resultsFound = true;

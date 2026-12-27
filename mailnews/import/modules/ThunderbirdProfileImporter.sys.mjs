@@ -6,6 +6,7 @@ import { MailServices } from "resource:///modules/MailServices.sys.mjs";
 
 import { BaseProfileImporter } from "resource:///modules/BaseProfileImporter.sys.mjs";
 import { AddrBookFileImporter } from "resource:///modules/AddrBookFileImporter.sys.mjs";
+import { ZipArchive } from "resource:///modules/ZipArchive.sys.mjs";
 
 const lazy = {};
 ChromeUtils.defineLazyGetter(
@@ -108,9 +109,11 @@ export class ThunderbirdProfileImporter extends BaseProfileImporter {
    *
    * @param {nsIFile} sourceProfileDir - A directory or file (likely but not
    *   necessarily a zip file) to be imported.
-   * @returns {boolean} False if importing this source should not continue.
+   * @returns {Promise<boolean>} false if importing this source should not
+   *   continue. Rejects with ZipArchive.TRUNCATED_ERROR as the error name for
+   *   a zip file too damaged to import.
    */
-  validateSource(sourceProfileDir) {
+  async validateSource(sourceProfileDir) {
     this._logger.debug(
       `Validating ${sourceProfileDir.path} is a Thunderbird profile`
     );
@@ -118,39 +121,40 @@ export class ThunderbirdProfileImporter extends BaseProfileImporter {
       return this.validateDirectorySource(sourceProfileDir);
     }
 
-    const zipReader = Cc["@mozilla.org/libjar/zip-reader;1"].createInstance(
-      Ci.nsIZipReader
-    );
+    let entryNames;
     try {
-      zipReader.open(sourceProfileDir);
-      zipReader.test(null);
-    } catch {
+      entryNames = this.zipEntryNames(
+        await ZipArchive.listEntries(sourceProfileDir.path)
+      );
+    } catch (e) {
+      if (e.name == ZipArchive.TRUNCATED_ERROR) {
+        throw e;
+      }
       this._logger.debug(
-        `${sourceProfileDir.leafName} is not a zip file, too big to be opened, or corrupt`
+        `${sourceProfileDir.leafName} is not a zip file or is corrupt: ${e}`
       );
       return false;
     }
 
     // The profile data could be at the top level, or inside a lone folder at
     // the top level. Find out which.
-    const entries = [...zipReader.findEntries(null)];
-    const rootDirs = entries.filter(e => /^[^\/]*\/$/.test(e));
+    const rootDirs = entryNames.filter(e => /^[^\/]*\/$/.test(e));
     if (
-      entries.length > 1 &&
+      entryNames.length > 1 &&
       rootDirs.length == 1 &&
-      this.validateZipSource(zipReader, rootDirs[0])
+      this.validateZipSource(entryNames, rootDirs[0])
     ) {
       return true;
     }
 
-    return this.validateZipSource(zipReader);
+    return this.validateZipSource(entryNames);
   }
 
   /**
    * Test `sourceProfileDir` for required files.
    *
    * @param {nsIFile} sourceProfileDir - A directory to be imported.
-   * @returns {boolean} False if importing this source should not continue.
+   * @returns {boolean} false if importing this source should not continue.
    */
   validateDirectorySource(sourceProfileDir) {
     const candidates = ["prefs.js", "ImapMail", "Mail", "News"];
@@ -173,30 +177,34 @@ export class ThunderbirdProfileImporter extends BaseProfileImporter {
   /**
    * Test a zip file for required files.
    *
-   * @param {nsIZipReader} zipReader - A reader already opened on the file
+   * @param {string[]} entryNames - The names of the entries in the zip file
    *   to be imported.
    * @param {string} [prefix=""] - A prefix to apply to all paths being checked.
-   * @returns {boolean} False if importing this source should not continue.
+   * @returns {boolean} false if importing this source should not continue.
    */
-  validateZipSource(zipReader, prefix = "") {
-    // Directory entries are optional and end with a slash. Helpfully
-    // our zip reader says there ARE entries (for non-empty directories)
-    // even if there are not.
+  validateZipSource(entryNames, prefix = "") {
     const candidates = ["prefs.js", "ImapMail/", "Mail/", "News/"];
     if (prefix && candidates.includes(prefix)) {
       return false;
     }
 
     for (const candidate of candidates) {
-      if (zipReader.hasEntry(prefix + candidate)) {
+      const path = prefix + candidate;
+      // Directory entries are optional and end with a slash. A directory is
+      // also present if any entry is inside it.
+      if (
+        entryNames.some(name =>
+          path.endsWith("/") ? name.startsWith(path) : name == path
+        )
+      ) {
         this._logger.debug(
-          `${zipReader.file.leafName} is a zip file containing ${prefix}${candidate}, assuming it is a Thunderbird profile`
+          `The zip file contains ${path}, assuming it is a Thunderbird profile`
         );
         return true;
       }
     }
     this._logger.debug(
-      `${zipReader.file.leafName} contains none of the candidate files, it is not a Thunderbird profile`
+      "The zip file contains none of the candidate files, it is not a Thunderbird profile"
     );
     return false;
   }
@@ -244,7 +252,7 @@ export class ThunderbirdProfileImporter extends BaseProfileImporter {
     }
 
     if (!this._items.accounts && this._items.mailMessages) {
-      this._importMailMessagesToLocal();
+      await this._importMailMessagesToLocal();
     }
 
     await this._updateProgress();
@@ -351,7 +359,7 @@ export class ThunderbirdProfileImporter extends BaseProfileImporter {
 
     await this._importMailMessages(incomingServerKeyMap);
     if (this._sourceLocalServerKeyToSkip) {
-      this._mergeLocalFolders();
+      await this._mergeLocalFolders();
     }
 
     if (accountManager.accounts) {
@@ -689,7 +697,7 @@ export class ThunderbirdProfileImporter extends BaseProfileImporter {
         targetDir.append(hostname);
         targetDir.createUnique(Ci.nsIFile.DIRECTORY_TYPE, 0o755);
 
-        this._recursivelyCopyMsgFolder(sourceDir, targetDir);
+        await this._recursivelyCopyMsgFolder(sourceDir, targetDir);
         branch.setCharPref("directory", targetDir.path);
         // .directory-rel may be outdated, it will be created when first needed.
         branch.clearUserPref("directory-rel");
@@ -723,7 +731,7 @@ export class ThunderbirdProfileImporter extends BaseProfileImporter {
    * Merge Local Folders from the source profile into the current profile.
    * Source Local Folders become a subfoler of the current Local Folders.
    */
-  _mergeLocalFolders() {
+  async _mergeLocalFolders() {
     const sourceDir = this._getSourceFileFromPaths(
       this._sourceLocalServerAttrs["directory-rel"],
       this._sourceLocalServerAttrs.directory
@@ -742,25 +750,29 @@ export class ThunderbirdProfileImporter extends BaseProfileImporter {
     this._logger.debug(
       `Copying ${sourceDir.path} to ${targetDir.path} in Local Folders`
     );
-    this._recursivelyCopyMsgFolder(sourceDir, targetDir, true);
+    await this._recursivelyCopyMsgFolder(sourceDir, targetDir, true);
   }
 
   /**
    * Copy a source msg folder to a destination.
+   *
+   * Mail folders can be many gigabytes, so the copying is done by IOUtils, off
+   * the main thread.
    *
    * @param {nsIFile} sourceDir - The source msg folder location.
    * @param {nsIFile} targetDir - The target msg folder location.
    * @param {boolean} isTargetLocal - Whether the targetDir is a subfolder in
    *   the Local Folders.
    */
-  _recursivelyCopyMsgFolder(sourceDir, targetDir, isTargetLocal) {
+  async _recursivelyCopyMsgFolder(sourceDir, targetDir, isTargetLocal) {
     this._logger.debug(`Copying ${sourceDir.path} to ${targetDir.path}`);
 
     // Copy the whole sourceDir.
     if (!isTargetLocal && this._items.accounts && this._items.mailMessages) {
-      // Remove the folder so that nsIFile.copyTo doesn't copy into targetDir.
+      // Remove the folder so that the copy creates it, rather than copying
+      // sourceDir into it.
       targetDir.remove(false);
-      sourceDir.copyTo(targetDir.parent, targetDir.leafName);
+      await IOUtils.copy(sourceDir.path, targetDir.path, { recursive: true });
       return;
     }
 
@@ -769,7 +781,7 @@ export class ThunderbirdProfileImporter extends BaseProfileImporter {
         const newFolder = targetDir.clone();
         newFolder.append(entry.leafName);
         newFolder.create(Ci.nsIFile.DIRECTORY_TYPE, 0o755);
-        this._recursivelyCopyMsgFolder(entry, newFolder, isTargetLocal);
+        await this._recursivelyCopyMsgFolder(entry, newFolder, isTargetLocal);
       } else {
         const leafName = entry.leafName;
         const extName = leafName.slice(leafName.lastIndexOf(".") + 1);
@@ -778,7 +790,10 @@ export class ThunderbirdProfileImporter extends BaseProfileImporter {
           // folders (Inbox, Trash) become normal folders. Otherwise, imported
           // special folders can't be deleted.
           if (extName != "msf") {
-            entry.copyTo(targetDir, leafName);
+            await IOUtils.copy(
+              entry.path,
+              PathUtils.join(targetDir.path, leafName)
+            );
           }
         } else if (
           this._items.accounts &&
@@ -787,7 +802,10 @@ export class ThunderbirdProfileImporter extends BaseProfileImporter {
         ) {
           // Copy only the folder structure, databases and filter rules.
           // Ignore the messages themselves.
-          entry.copyTo(targetDir, leafName);
+          await IOUtils.copy(
+            entry.path,
+            PathUtils.join(targetDir.path, leafName)
+          );
         }
       }
     }
@@ -797,7 +815,7 @@ export class ThunderbirdProfileImporter extends BaseProfileImporter {
    * Import msg folders from this._sourceProfileDir into the Local Folders of
    * the current profile.
    */
-  _importMailMessagesToLocal() {
+  async _importMailMessagesToLocal() {
     // Make sure Local Folders exist first.
     if (!this._localServer) {
       MailServices.accounts.createLocalMailAccount();
@@ -839,7 +857,7 @@ export class ThunderbirdProfileImporter extends BaseProfileImporter {
           targetDir.append(wrapFolderName + ".sbd");
           targetDir.append(folderName + ".sbd");
           targetDir.create(Ci.nsIFile.DIRECTORY_TYPE, 0o755);
-          this._recursivelyCopyMsgFolder(entry, targetDir, true);
+          await this._recursivelyCopyMsgFolder(entry, targetDir, true);
         }
       }
     }

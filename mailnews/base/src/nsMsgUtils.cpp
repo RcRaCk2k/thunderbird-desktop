@@ -12,6 +12,7 @@
 #include "mozilla/ClearOnShutdown.h"
 #include "mozilla/Components.h"
 #include "mozilla/Encoding.h"
+#include "mozilla/ErrorNames.h"
 #include "mozilla/intl/FormatBuffer.h"
 #include "mozilla/intl/LocaleService.h"
 #include "mozilla/intl/Localization.h"
@@ -29,6 +30,7 @@
 #include "nsDirectoryServiceDefs.h"
 #include "nsDirectoryServiceUtils.h"
 #include "nsIConsoleService.h"
+#include "nsIDBFolderInfo.h"
 #include "nsIDocumentEncoder.h"
 #include "nsIFileURL.h"
 #include "nsIFolderLookupService.h"
@@ -46,6 +48,7 @@
 #include "nsIMsgMailNewsUrl.h"
 #include "nsIMsgMailSession.h"
 #include "nsIMsgMessageService.h"
+#include "nsIMsgSearchSession.h"
 #include "nsIMsgSearchTerm.h"
 #include "nsIMsgUserFeedbackListener.h"
 #include "nsIOutputStream.h"
@@ -350,9 +353,11 @@ static mozilla::intl::NumberFormat* GetFileSizeFormatter(
   MOZ_ASSERT(aFractionDigits <= 1);
 
   // Use the same locale as Intl.NumberFormat in JS does by default.
-  AutoTArray<nsCString, 10> locales;
-  mozilla::intl::LocaleService::GetInstance()->GetRegionalPrefsLocales(locales);
-  if (locales.IsEmpty()) {
+  nsAutoCString locale;
+  nsresult rv =
+      mozilla::intl::LocaleService::GetInstance()->GetRegionalPrefsLocale(
+          locale);
+  if (NS_FAILED(rv)) {
     return nullptr;
   }
 
@@ -367,7 +372,7 @@ static mozilla::intl::NumberFormat* GetFileSizeFormatter(
 
   // The locale is part of the key, so that a locale change isn't ignored by
   // already cached formatters.
-  nsAutoCString key(locales[0]);
+  nsAutoCString key(locale);
   key.Append(':');
   key.AppendInt(static_cast<uint32_t>(aUnitIndex));
   key.Append(':');
@@ -384,7 +389,7 @@ static mozilla::intl::NumberFormat* GetFileSizeFormatter(
                 mozilla::intl::NumberFormatOptions::UnitDisplay::Short));
             options.mFractionDigits =
                 mozilla::Some(std::make_pair(aFractionDigits, aFractionDigits));
-            return mozilla::intl::NumberFormat::TryCreate(locales[0], options)
+            return mozilla::intl::NumberFormat::TryCreate(locale, options)
                 .unwrapOr(nullptr);
           })
       .get();
@@ -660,13 +665,24 @@ nsresult FolderUri(nsIMsgFolder* folder, nsIURI** uri) {
 }
 
 nsresult FolderPathInServer(nsIMsgFolder* folder, nsACString& path) {
-  nsCOMPtr<nsIURI> uri;
-  nsresult rv = FolderUri(folder, getter_AddRefs(uri));
+  nsAutoCString folderUri;
+  nsresult rv = folder->GetURI(folderUri);
   NS_ENSURE_SUCCESS(rv, rv);
 
-  nsAutoCString fullfolderPath;
-  uri->GetFilePath(fullfolderPath);
-  return MsgUnescapeString(Substring(fullfolderPath, 1),  // Skip leading slash.
+  // Take the path out of the URI by hand. Parsing it needs the URI to resolve
+  // to a server, which it doesn't always do, e.g. while an account is still
+  // being set up, and then the path would be lost.
+  int32_t authorityStart = folderUri.Find("://"_ns);
+  if (authorityStart < 0) {
+    return NS_ERROR_MALFORMED_URI;
+  }
+  int32_t pathStart = folderUri.FindChar('/', authorityStart + 3);
+  if (pathStart < 0) {
+    // The URI of the server's root folder, which has no path.
+    path.Truncate();
+    return NS_OK;
+  }
+  return MsgUnescapeString(Substring(folderUri, pathStart + 1),
                            nsINetUtil::ESCAPE_URL_PATH, path);
 }
 
@@ -776,6 +792,59 @@ nsresult AlertFolderError(nsIMsgFolder* folder, nsresult status,
 
 nsresult AlertFilterChanged(nsIMsgFolder* folder) {
   return AlertFolderError(folder, "alertFilterChanged"_ns);
+}
+
+// Show a message from messenger/filterEditor.ftl about the filters for
+// `folder`. Add the folder path and server name to `args` as `$folder` and
+// `$server`.
+static nsresult AlertFilterFolderMessage(
+    nsIMsgFolder* folder, const nsACString& id,
+    nsTArray<std::pair<nsCString, nsCString>>&& args) {
+  NS_ENSURE_ARG_POINTER(folder);
+  nsCOMPtr<nsIMsgIncomingServer> server;
+  MOZ_TRY(folder->GetServer(getter_AddRefs(server)));
+  nsAutoCString serverKey;
+  MOZ_TRY(server->GetKey(serverKey));
+  nsAutoCString serverName;
+  MOZ_TRY(server->GetPrettyName(serverName));
+  nsAutoCString folderPath;
+  MOZ_TRY(folder->GetPrettyPath(folderPath));
+  args.EmplaceBack("folder"_ns, folderPath);
+  args.EmplaceBack("server"_ns, serverName);
+  RefPtr<mozilla::intl::Localization> l10n =
+      mozilla::intl::Localization::Create({"messenger/filterEditor.ftl"_ns},
+                                          true);
+  nsCString message;
+  MOZ_TRY(LocalizeMessage(l10n, id, args, message));
+  return NotifyFolderError(NS_ConvertUTF8toUTF16(message), serverKey, nullptr);
+}
+
+nsresult AlertFilterUpdateFailed(nsIMsgFolder* folder, nsresult status) {
+  nsAutoCString errorName;
+  mozilla::GetErrorName(status, errorName);
+  nsTArray<std::pair<nsCString, nsCString>> args;
+  args.EmplaceBack("errorName"_ns, errorName);
+  return AlertFilterFolderMessage(folder, "filter-folder-update-failed"_ns,
+                                  std::move(args));
+}
+
+bool IsMoveIntoTrash(nsIMsgFolder* source, nsIMsgFolder* destination) {
+  bool sourceInTrash = false;
+  bool destinationInTrash = false;
+  return NS_SUCCEEDED(source->IsSpecialFolder(nsMsgFolderFlags::Trash, true,
+                                              &sourceInTrash)) &&
+         NS_SUCCEEDED(destination->IsSpecialFolder(
+             nsMsgFolderFlags::Trash, true, &destinationInTrash)) &&
+         destinationInTrash && !sourceInTrash;
+}
+
+nsresult AlertFilterDestinationChanged(nsIMsgFolder* source,
+                                       nsIMsgFolder* destination) {
+  if (!IsMoveIntoTrash(source, destination)) {
+    return AlertFilterChanged(source);
+  }
+  return AlertFilterFolderMessage(source, "filter-folder-moved-to-trash"_ns,
+                                  {});
 }
 
 /* NOTE: ~copied from uriloader/base/nsDocLoader.cpp */
@@ -1353,6 +1422,37 @@ nsresult MsgTermListToString(
     aOutString += ')';
   }
   return rv;
+}
+
+nsresult MsgSearchHasOnlyVirtualFolderTerms(nsIMsgSearchSession* session,
+                                            nsIMsgFolder* virtualFolder,
+                                            bool* result) {
+  NS_ENSURE_ARG_POINTER(session);
+  NS_ENSURE_ARG_POINTER(virtualFolder);
+  NS_ENSURE_ARG_POINTER(result);
+
+  nsCOMPtr<nsIMsgDatabase> virtDatabase;
+  nsCOMPtr<nsIDBFolderInfo> dbFolderInfo;
+  nsresult rv = virtualFolder->GetDBFolderInfoAndDB(
+      getter_AddRefs(dbFolderInfo), getter_AddRefs(virtDatabase));
+  NS_ENSURE_SUCCESS(rv, rv);
+
+  nsCString folderTerms;
+  dbFolderInfo->GetCharProperty("searchStr", folderTerms);
+  nsTArray<RefPtr<nsIMsgSearchTerm>> searchTerms;
+  rv = session->GetSearchTerms(searchTerms);
+  NS_ENSURE_SUCCESS(rv, rv);
+  nsCString sessionTerms;
+  rv = MsgTermListToString(searchTerms, sessionTerms);
+  NS_ENSURE_SUCCESS(rv, rv);
+
+  // Trim off the initial AND/OR, which is irrelevant and inconsistent between
+  // what SearchSpec.sys.mjs generates, and what's in virtualFolders.dat.
+  sessionTerms.Cut(0, StringBeginsWith(sessionTerms, "AND"_ns) ? 3 : 2);
+  folderTerms.Cut(0, StringBeginsWith(folderTerms, "AND"_ns) ? 3 : 2);
+
+  *result = sessionTerms.Equals(folderTerms);
+  return NS_OK;
 }
 
 uint64_t ParseUint64Str(const char* str) {

@@ -1,9 +1,9 @@
-/* eslint-disable @typescript-eslint/ban-ts-comment */
-import * as pvtsutils from "pvtsutils";
-import * as pvutils from "pvutils";
-import { HexBlockJson, HexBlockParams, HexBlock } from "../HexBlock";
-import { ValueBlock, ValueBlockJson, ValueBlockParams } from "../ValueBlock";
+import { toArrayBuffer, toUint8Array } from "@peculiar/utils";
+import { type HexBlockJson, type HexBlockParams, HexBlock } from "../HexBlock";
+import { ValueBlock, type ValueBlockJson, type ValueBlockParams } from "../ValueBlock";
 import { EMPTY_BUFFER } from "./constants";
+import { decodeBase128, encodeBase128 } from "./integerUtils";
+import { getSidValue, setSidValue } from "./oidUtils";
 import * as utils from "./utils";
 
 export interface ILocalSidValueBlock {
@@ -11,22 +11,17 @@ export interface ILocalSidValueBlock {
   isFirstSid: boolean;
 }
 
-export interface LocalSidValueBlockParams extends HexBlockParams, ValueBlockParams, Partial<ILocalSidValueBlock> { }
+export interface LocalSidValueBlockParams extends HexBlockParams, ValueBlockParams, Partial<ILocalSidValueBlock> {}
 
-export interface LocalSidValueBlockJson extends HexBlockJson, ValueBlockJson, ILocalSidValueBlock { }
+export interface LocalSidValueBlockJson extends HexBlockJson, ValueBlockJson, ILocalSidValueBlock {}
 
 export class LocalSidValueBlock extends HexBlock(ValueBlock) implements ILocalSidValueBlock {
-
   public static override NAME = "sidBlock";
 
   public valueDec: number;
   public isFirstSid: boolean;
 
-  constructor({
-    valueDec = -1,
-    isFirstSid = false,
-    ...parameters
-  }: LocalSidValueBlockParams = {}) {
+  constructor({ valueDec = -1, isFirstSid = false, ...parameters }: LocalSidValueBlockParams = {}) {
     super(parameters);
 
     this.valueDec = valueDec;
@@ -37,7 +32,7 @@ export class LocalSidValueBlock extends HexBlock(ValueBlock) implements ILocalSi
     if (!inputLength) {
       return inputOffset;
     }
-    const inputView = pvtsutils.BufferSourceConverter.toUint8Array(inputBuffer);
+    const inputView = toUint8Array(inputBuffer);
 
     // Basic check for parameters
     if (!utils.checkBufferParams(this, inputView, inputOffset, inputLength)) {
@@ -45,27 +40,39 @@ export class LocalSidValueBlock extends HexBlock(ValueBlock) implements ILocalSi
     }
 
     const intBuffer = inputView.subarray(inputOffset, inputOffset + inputLength);
+    const fastPath = this.blockLength === 0 && Number.isInteger(inputOffset) && Number.isInteger(inputLength);
 
-    this.valueHexView = new Uint8Array(inputLength);
+    if (fastPath) {
+      let sidLength = 0;
+      while (sidLength < inputLength) {
+        const octet = intBuffer[sidLength];
+        sidLength++;
+        if ((octet & 0x80) === 0x00) break;
+      }
+      this.blockLength = sidLength;
+      this.valueHexView = new Uint8Array(sidLength);
+      for (let i = 0; i < sidLength; i++) this.valueHexView[i] = intBuffer[i] & 0x7f;
+    } else {
+      this.valueHexView = new Uint8Array(inputLength);
 
-    for (let i = 0; i < inputLength; i++) {
-      this.valueHexView[i] = intBuffer[i] & 0x7F;
+      for (let i = 0; i < inputLength; i++) {
+        this.valueHexView[i] = intBuffer[i] & 0x7f;
 
-      this.blockLength++;
+        this.blockLength++;
 
-      if ((intBuffer[i] & 0x80) === 0x00)
-        break;
+        if ((intBuffer[i] & 0x80) === 0x00) break;
+      }
+
+      // #region Adjust size of valueHex buffer
+      const tempView = new Uint8Array(this.blockLength);
+
+      for (let i = 0; i < this.blockLength; i++) {
+        tempView[i] = this.valueHexView[i];
+      }
+
+      this.valueHexView = tempView;
+      // #endregion
     }
-
-    //#region Adjust size of valueHex buffer
-    const tempView = new Uint8Array(this.blockLength);
-
-    for (let i = 0; i < this.blockLength; i++) {
-      tempView[i] = this.valueHexView[i];
-    }
-
-    this.valueHexView = tempView;
-    //#endregion
 
     if ((intBuffer[this.blockLength - 1] & 0x80) !== 0x00) {
       this.error = "End of input reached before message was fully decoded";
@@ -73,52 +80,38 @@ export class LocalSidValueBlock extends HexBlock(ValueBlock) implements ILocalSi
       return -1;
     }
 
-    if (this.valueHexView[0] === 0x00)
-      this.warnings.push("Needlessly long format of SID encoding");
+    if (this.blockLength > 1 && this.valueHexView[0] === 0x00) this.warnings.push("Needlessly long format of SID encoding");
 
-    if (this.blockLength <= 8)
-      this.valueDec = pvutils.utilFromBase(this.valueHexView, 7);
+    const valueDec = this.blockLength <= 8 ? decodeBase128(this.valueHexView) : undefined;
+    if (valueDec !== undefined) this.valueDec = valueDec;
     else {
       this.isHexOnly = true;
       this.warnings.push("Too big SID for decoding, hex only");
     }
 
-    return (inputOffset + this.blockLength);
+    return inputOffset + this.blockLength;
   }
 
   public set valueBigInt(value: bigint) {
-
-    utils.assertBigInt();
-
-    let bits = BigInt(value).toString(2);
-    while (bits.length % 7) {
-      bits = "0" + bits;
-    }
-    const bytes = new Uint8Array(bits.length / 7);
-    for (let i = 0; i < bytes.length; i++) {
-      bytes[i] = parseInt(bits.slice(i * 7, i * 7 + 7), 2) + (i + 1 < bytes.length ? 0x80 : 0);
-    }
-    this.fromBER(bytes.buffer, 0, bytes.length);
+    setSidValue(this, BigInt(value));
   }
 
   public override toBER(sizeOnly?: boolean): ArrayBuffer {
     if (this.isHexOnly) {
-      if (sizeOnly)
-        return (new ArrayBuffer(this.valueHexView.byteLength));
+      if (sizeOnly) return new ArrayBuffer(this.valueHexView.byteLength);
 
       const curView = this.valueHexView;
       const retView = new Uint8Array(this.blockLength);
 
-      for (let i = 0; i < (this.blockLength - 1); i++)
-        retView[i] = curView[i] | 0x80;
+      for (let i = 0; i < this.blockLength - 1; i++) retView[i] = curView[i] | 0x80;
 
       retView[this.blockLength - 1] = curView[this.blockLength - 1];
 
-      return retView.buffer;
+      return toArrayBuffer(retView);
     }
 
-    const encodedBuf = pvutils.utilToBase(this.valueDec, 7);
-    if (encodedBuf.byteLength === 0) {
+    const encodedBuf = encodeBase128(this.valueDec);
+    if (!encodedBuf) {
       this.error = "Error during encoding SID value";
 
       return EMPTY_BUFFER;
@@ -127,48 +120,28 @@ export class LocalSidValueBlock extends HexBlock(ValueBlock) implements ILocalSi
     const retView = new Uint8Array(encodedBuf.byteLength);
 
     if (!sizeOnly) {
-      const encodedView = new Uint8Array(encodedBuf);
       const len = encodedBuf.byteLength - 1;
 
-      for (let i = 0; i < len; i++)
-        retView[i] = encodedView[i] | 0x80;
+      for (let i = 0; i < len; i++) retView[i] = encodedBuf[i] | 0x80;
 
-      retView[len] = encodedView[len];
+      retView[len] = encodedBuf[len];
     }
 
-    return retView;
+    return toArrayBuffer(retView);
   }
 
   public override toString(): string {
-    let result = "";
-
-    if (this.isHexOnly)
-      result = pvtsutils.Convert.ToHex(this.valueHexView);
-    else {
-      if (this.isFirstSid) {
-        let sidValue = this.valueDec;
-
-        if (this.valueDec <= 39)
-          result = "0.";
-        else {
-          if (this.valueDec <= 79) {
-            result = "1.";
-            sidValue -= 40;
-          }
-          else {
-            result = "2.";
-            sidValue -= 80;
-          }
-        }
-
-        result += sidValue.toString();
-      }
-
-      else
-        result = this.valueDec.toString();
+    const value = getSidValue(this);
+    if (!this.isFirstSid) return value.toString();
+    if (typeof value === "bigint") {
+      if (value < 40n) return `0.${value}`;
+      if (value < 80n) return `1.${value - 40n}`;
+      return `2.${value - 80n}`;
     }
 
-    return result;
+    if (value < 40) return `0.${value}`;
+    if (value < 80) return `1.${value - 40}`;
+    return `2.${value - 80}`;
   }
 
   public override toJSON(): LocalSidValueBlockJson {
@@ -178,20 +151,19 @@ export class LocalSidValueBlock extends HexBlock(ValueBlock) implements ILocalSi
       isFirstSid: this.isFirstSid,
     };
   }
-
 }
 
 export interface LocalSidValueBlock {
   /**
    * @deprecated since version 3.0.0
    */
-  // @ts-ignore
-  valueBeforeDecode: ArrayBuffer;
+  get valueBeforeDecode(): ArrayBuffer;
+  set valueBeforeDecode(value: ArrayBuffer);
   /**
    * Binary data in ArrayBuffer representation
    *
    * @deprecated since version 3.0.0
    */
-  // @ts-ignore
-  valueHex: ArrayBuffer;
+  get valueHex(): ArrayBuffer;
+  set valueHex(value: ArrayBuffer);
 }

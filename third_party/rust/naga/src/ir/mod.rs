@@ -1570,6 +1570,20 @@ pub enum CollectiveOperation {
     ExclusiveScan = 2,
 }
 
+/// The specific bit a [`SubgroupBallotFindBit`] statement is looking for.
+///
+/// [`SubgroupBallotFindBit`]: Statement::SubgroupBallotFindBit
+#[derive(Clone, Copy, Debug, Hash, Eq, Ord, PartialEq, PartialOrd)]
+#[cfg_attr(feature = "serialize", derive(Serialize))]
+#[cfg_attr(feature = "deserialize", derive(Deserialize))]
+#[cfg_attr(feature = "arbitrary", derive(Arbitrary))]
+pub enum BallotFindBitOrder {
+    /// Find the least significant set bit (the lowest invocation index).
+    Lsb = 0,
+    /// Find the most significant set bit (the highest invocation index).
+    Msb = 1,
+}
+
 bitflags::bitflags! {
     /// Memory barrier flags.
     #[cfg_attr(feature = "serialize", derive(Serialize))]
@@ -1944,6 +1958,19 @@ pub enum Expression {
     RayQueryGetIntersection {
         query: Handle<Expression>,
         committed: bool,
+    },
+
+    /// Get the largest `t` that a new hit of `query` may have.
+    ///
+    /// This is the `t` of the committed hit, or the `t_max` given to
+    /// [`Initialize`] if there is none. It is an [`f32`] scalar.
+    ///
+    /// [`Initialize`]: RayQueryFunction::Initialize
+    RayQueryGetCurrentTMax {
+        /// The ray query to read, a pointer to a [`RayQuery`].
+        ///
+        /// [`RayQuery`]: TypeInner::RayQuery
+        query: Handle<Expression>,
     },
 
     /// Query the state recorded in a [`HitObject`].
@@ -2430,7 +2457,7 @@ pub enum Statement {
         /// [`SubgroupBallotResult`]: Expression::SubgroupBallotResult
         result: Handle<Expression>,
         /// The value from this thread to store in the ballot
-        predicate: Option<Handle<Expression>>,
+        predicate: Handle<Expression>,
     },
     /// Gather a value from another active thread in the subgroup
     SubgroupGather {
@@ -2450,6 +2477,19 @@ pub enum Statement {
         /// How to combine the results
         collective_op: CollectiveOperation,
         /// The value to compute over
+        argument: Handle<Expression>,
+        /// The [`SubgroupOperationResult`] expression representing this load's result.
+        ///
+        /// [`SubgroupOperationResult`]: Expression::SubgroupOperationResult
+        result: Handle<Expression>,
+    },
+    /// Find the invocation index of a set bit in a subgroup ballot.
+    SubgroupBallotFindBit {
+        /// Which set bit to find.
+        order: BallotFindBitOrder,
+        /// The ballot to search, a `vec4<u32>`, usually a [`SubgroupBallotResult`] expression.
+        ///
+        /// [`SubgroupBallotResult`]: Expression::SubgroupBallotResult
         argument: Handle<Expression>,
         /// The [`SubgroupOperationResult`] expression representing this load's result.
         ///

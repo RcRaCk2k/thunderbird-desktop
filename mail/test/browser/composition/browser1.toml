@@ -50,6 +50,7 @@ support-files = [
   "data/**",
   "../openpgp/data/**",
   "html/linkpreview.html",
+  "html/linkpreview-nntp.html",
 ]
 
 # Tests in this folder are split across multiple manifests. When adding a test,
@@ -76,6 +77,9 @@ run-if = [
 ["browser_attachmentReminder.js"]
 
 ["browser_autosaveFocus.js"]
+skip-if = [
+  "macos_vm",
+]
 
 ["browser_base64Display.js"]
 
@@ -83,6 +87,8 @@ run-if = [
 skip-if = [
   "headless", # clipboard doesn't work with headless
 ]
+
+["browser_bodyIsLink.js"]
 
 ["browser_charsetEdit.js"]
 

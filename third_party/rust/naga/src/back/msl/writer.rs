@@ -542,6 +542,8 @@ pub(super) enum WrappedFunction {
     RayQueryGetIntersection {
         committed: bool,
     },
+    /// Helper that returns the largest `t` that a new hit may have.
+    RayQueryGetCurrentTMax,
 }
 
 #[expect(missing_debug_implementations, reason = "would be way too verbose?")]
@@ -578,9 +580,10 @@ pub struct Writer<W> {
     pub(super) namer: proc::Namer,
     pub(super) wrapped_functions: FastHashSet<WrappedFunction>,
     emit_int_div_checks: bool,
-    /// Set of (struct type, struct field index) denoting which fields require
-    /// padding inserted **before** them (i.e. between fields at index - 1 and index)
-    struct_member_pads: FastHashSet<(Handle<crate::Type>, u32)>,
+    /// Map from (struct type, struct field index) to the size in bytes of the
+    /// padding inserted **before** that field (i.e. between fields at index - 1
+    /// and index). An index equal to the member count denotes trailing padding.
+    struct_member_pads: FastHashMap<(Handle<crate::Type>, u32), u32>,
     needs_object_memory_barriers: bool,
 }
 
@@ -1032,7 +1035,7 @@ impl<W: Write> Writer<W> {
             namer: proc::Namer::default(),
             wrapped_functions: FastHashSet::default(),
             emit_int_div_checks: true,
-            struct_member_pads: FastHashSet::default(),
+            struct_member_pads: FastHashMap::default(),
             needs_object_memory_barriers: false,
         }
     }
@@ -1251,9 +1254,8 @@ impl<W: Write> Writer<W> {
             };
             writeln!(self.out, ";")?;
 
-            // If this variable is a ray query, put in an initialization tracker.
-            if context.ray_query_initialization_tracking {
-                if let crate::TypeInner::RayQuery { .. } = context.module.types[ty].inner {
+            if let crate::TypeInner::RayQuery { .. } = context.module.types[ty].inner {
+                if context.ray_query_initialization_tracking {
                     writeln!(
                         self.out,
                         "{}uint {}{} = 0u;",
@@ -1261,7 +1263,11 @@ impl<W: Write> Writer<W> {
                         super::ray::RAY_QUERY_TRACKER_VARIABLE_PREFIX,
                         self.names[&name_key]
                     )?;
+                }
 
+                if context.ray_query_initialization_tracking
+                    || super::ray::function_reads_current_t_max(context.function)
+                {
                     writeln!(
                         self.out,
                         "{}float {}{} = 0.0;",
@@ -2002,6 +2008,16 @@ impl<W: Write> Writer<W> {
         mod_info: &valid::ModuleInfo,
         arena: &crate::Arena<crate::Expression>,
     ) -> BackendResult {
+        // Metal rejects a `constant` initializer that copies another `constant`
+        // with class-type members, such as matrices or `packed_float3` (#4348).
+        if let crate::Expression::Constant(handle) = arena[expr_handle] {
+            return self.put_const_expression(
+                module.constants[handle].init,
+                module,
+                mod_info,
+                &module.global_expressions,
+            );
+        }
         self.put_possibly_const_expression(
             expr_handle,
             arena,
@@ -2092,6 +2108,22 @@ impl<W: Write> Writer<W> {
         Ok(())
     }
 
+    /// Write an initializer for a `char _padN[size]` struct member.
+    ///
+    /// Metal rejects `{}` or omitted padding in a `constant` initializer that
+    /// also calls a constructor, such as a matrix constructor (#4348).
+    fn put_padding_zeros(&mut self, size: u32) -> BackendResult {
+        write!(self.out, "{{")?;
+        for i in 0..size {
+            if i != 0 {
+                write!(self.out, ", ")?;
+            }
+            write!(self.out, "0")?;
+        }
+        write!(self.out, "}}")?;
+        Ok(())
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn put_possibly_const_expression<C, I, E>(
         &mut self,
@@ -2171,11 +2203,16 @@ impl<W: Write> Writer<W> {
                             if index != 0 {
                                 write!(self.out, ", ")?;
                             }
-                            // insert padding initialization, if needed
-                            if self.struct_member_pads.contains(&(ty, index as u32)) {
-                                write!(self.out, "{{}}, ")?;
+                            if let Some(&pad) = self.struct_member_pads.get(&(ty, index as u32)) {
+                                self.put_padding_zeros(pad)?;
+                                write!(self.out, ", ")?;
                             }
                             put_expression(self, ctx, component)?;
+                        }
+                        let trailing_pad = (ty, components.len() as u32);
+                        if let Some(&pad) = self.struct_member_pads.get(&trailing_pad) {
+                            write!(self.out, ", ")?;
+                            self.put_padding_zeros(pad)?;
                         }
                         write!(self.out, "}}")?;
                     }
@@ -2201,6 +2238,72 @@ impl<W: Write> Writer<W> {
             }
         }
 
+        Ok(())
+    }
+
+    /// Write a polyfill for [`Statement::SubgroupBallotFindBit`], since MSL has no
+    /// built-in for it: a chain of ternaries over the already-evaluated ballot
+    /// `words` (`words[0..4]` is `x, y, z, w`). `priority` counts up from 0 (the
+    /// lowest-priority word, used as the fallback base case) to 3 (the
+    /// highest-priority word, checked first: `x` for LSB, `w` for MSB), each
+    /// overriding the lower-priority result when that word has any bit set.
+    ///
+    /// [`Statement::SubgroupBallotFindBit`]: crate::Statement::SubgroupBallotFindBit
+    fn put_ballot_find_bit(
+        &mut self,
+        words: &[String; 4],
+        order: crate::BallotFindBitOrder,
+        priority: u32,
+    ) -> BackendResult {
+        let (word_index, base) = match (order, priority) {
+            (crate::BallotFindBitOrder::Lsb, 0) => (3, 96),
+            (crate::BallotFindBitOrder::Lsb, 1) => (2, 64),
+            (crate::BallotFindBitOrder::Lsb, 2) => (1, 32),
+            (crate::BallotFindBitOrder::Lsb, 3) => (0, 0),
+            (crate::BallotFindBitOrder::Msb, 0) => (0, 0),
+            (crate::BallotFindBitOrder::Msb, 1) => (1, 32),
+            (crate::BallotFindBitOrder::Msb, 2) => (2, 64),
+            (crate::BallotFindBitOrder::Msb, 3) => (3, 96),
+            (_, _) => unreachable!(),
+        };
+        let word = &words[word_index];
+
+        if priority == 0 {
+            self.put_ballot_find_bit_value(order, word, base)?;
+        } else {
+            write!(self.out, "({word} != 0u ? ")?;
+            self.put_ballot_find_bit_value(order, word, base)?;
+            write!(self.out, " : ")?;
+            self.put_ballot_find_bit(words, order, priority - 1)?;
+            write!(self.out, ")")?;
+        }
+        Ok(())
+    }
+
+    /// Write the least/most significant set bit of an already-evaluated `u32`
+    /// ballot word, offset by that word's base invocation index. Mirrors the
+    /// `Mf::FirstTrailingBit`/`Mf::FirstLeadingBit` formulas above, specialized
+    /// for a known-unsigned 32-bit scalar. Used by [`Self::put_ballot_find_bit`].
+    fn put_ballot_find_bit_value(
+        &mut self,
+        order: crate::BallotFindBitOrder,
+        word: &str,
+        base: u32,
+    ) -> BackendResult {
+        match order {
+            crate::BallotFindBitOrder::Lsb => {
+                write!(self.out, "((({NAMESPACE}::ctz({word}) + 1) % 33) - 1)")?;
+            }
+            crate::BallotFindBitOrder::Msb => {
+                write!(
+                    self.out,
+                    "{NAMESPACE}::select(31 - {NAMESPACE}::clz({word}), uint(-1), {word} == 0)"
+                )?;
+            }
+        }
+        if base != 0 {
+            write!(self.out, " + {base}u")?;
+        }
         Ok(())
     }
 
@@ -3108,7 +3211,12 @@ impl<W: Write> Writer<W> {
                     }
                 }
                 write!(self.out, ">(")?;
-                self.put_expression(expr, context, true)?;
+                self.put_wrapped_expression_for_packed_vec3_access(
+                    expr,
+                    context,
+                    true,
+                    &Self::put_expression,
+                )?;
                 write!(self.out, ")")?;
             }
             // These have no inline form, so they are only ever read through
@@ -3145,6 +3253,34 @@ impl<W: Write> Writer<W> {
             crate::Expression::RayQueryVertexPositions { .. }
             | crate::Expression::HitObjectQuery { .. } => {
                 unimplemented!()
+            }
+            crate::Expression::RayQueryGetCurrentTMax { query } => {
+                if context.lang_version < (2, 4) {
+                    return Err(Error::UnsupportedRayTracing);
+                }
+
+                let crate::Expression::LocalVariable(query_var) =
+                    context.function.expressions[query]
+                else {
+                    unreachable!()
+                };
+
+                let query_name = self.names[&NameKey::local(context.origin, query_var)].clone();
+
+                write!(self.out, "{}(", super::ray::CURRENT_T_MAX_FUNCTION_NAME)?;
+                self.put_expression(query, context, true)?;
+                if context.ray_query_initialization_tracking {
+                    write!(
+                        self.out,
+                        ", {}{query_name}",
+                        super::ray::RAY_QUERY_TRACKER_VARIABLE_PREFIX
+                    )?;
+                }
+                write!(
+                    self.out,
+                    ", {}{query_name})",
+                    super::ray::RAY_QUERY_T_MAX_TRACKER_VARIABLE_PREFIX
+                )?;
             }
             crate::Expression::RayQueryGetIntersection { query, committed } => {
                 if context.lang_version < (2, 4) {
@@ -4503,16 +4639,14 @@ impl<W: Write> Writer<W> {
                 crate::Statement::SubgroupBallot { result, predicate } => {
                     write!(self.out, "{level}")?;
                     self.write_result_assignment(result, &context.expression)?;
+                    // `simd_ballot` holds one bit per lane, and SIMD groups can be 64 lanes wide
+                    // (AMD GPUs). Lanes 32..63 go in the second component, as WGSL expects.
                     write!(
                         self.out,
-                        "{NAMESPACE}::uint4((uint64_t){NAMESPACE}::simd_ballot("
+                        "{NAMESPACE}::uint4(as_type<{NAMESPACE}::uint2>((uint64_t){NAMESPACE}::simd_ballot("
                     )?;
-                    if let Some(predicate) = predicate {
-                        self.put_expression(predicate, &context.expression, true)?;
-                    } else {
-                        write!(self.out, "true")?;
-                    }
-                    writeln!(self.out, "), 0, 0, 0);")?;
+                    self.put_expression(predicate, &context.expression, true)?;
+                    writeln!(self.out, ")), 0, 0);")?;
                 }
                 crate::Statement::SubgroupCollectiveOperation {
                     op,
@@ -4632,6 +4766,30 @@ impl<W: Write> Writer<W> {
                         }
                     }
                     writeln!(self.out, ");")?;
+                }
+                crate::Statement::SubgroupBallotFindBit {
+                    order,
+                    argument,
+                    result,
+                } => {
+                    // Evaluate each ballot word once into a local, rather
+                    // than repeatedly writing `argument.x`/`.y`/`.z`/`.w` in
+                    // the ternary chain below.
+                    const COMPONENTS: [char; 4] = ['x', 'y', 'z', 'w'];
+                    let mut words: [String; 4] = core::array::from_fn(|_| String::new());
+                    for (word, &component) in words.iter_mut().zip(&COMPONENTS) {
+                        write!(self.out, "{level}uint ")?;
+                        let name = self.namer.call("");
+                        write!(self.out, "{name} = ")?;
+                        self.put_expression(argument, &context.expression, true)?;
+                        writeln!(self.out, ".{component};")?;
+                        *word = name;
+                    }
+
+                    write!(self.out, "{level}")?;
+                    self.write_result_assignment(result, &context.expression)?;
+                    self.put_ballot_find_bit(&words, order, 3)?;
+                    writeln!(self.out, ";")?;
                 }
                 crate::Statement::CooperativeStore { target, ref data } => {
                     write!(self.out, "{level}simdgroup_store(")?;
@@ -4755,6 +4913,7 @@ impl<W: Write> Writer<W> {
             &[
                 CLAMPED_LOD_LOAD_PREFIX,
                 super::ray::INTERSECTION_FUNCTION_NAME,
+                super::ray::CURRENT_T_MAX_FUNCTION_NAME,
                 super::ray::RAY_QUERY_TRACKER_VARIABLE_PREFIX,
                 super::ray::RAY_QUERY_T_MAX_TRACKER_VARIABLE_PREFIX,
             ],
@@ -4977,8 +5136,8 @@ impl<W: Write> Writer<W> {
                     let mut last_offset = 0;
                     for (index, member) in members.iter().enumerate() {
                         if member.offset > last_offset {
-                            self.struct_member_pads.insert((handle, index as u32));
                             let pad = member.offset - last_offset;
+                            self.struct_member_pads.insert((handle, index as u32), pad);
                             writeln!(self.out, "{}char _pad{}[{}];", back::INDENT, index, pad)?;
                         }
                         let ty_inner = &module.types[member.ty].inner;
@@ -5027,6 +5186,8 @@ impl<W: Write> Writer<W> {
                     }
                     if last_offset < span {
                         let pad = span - last_offset;
+                        self.struct_member_pads
+                            .insert((handle, members.len() as u32), pad);
                         writeln!(
                             self.out,
                             "{}char _pad{}[{}];",
@@ -6192,9 +6353,11 @@ template <typename A>
                     "{type_name} {DIV_FUNCTION}({type_name} lhs, {type_name} rhs) {{"
                 )?;
                 let level = back::Level(1);
-                // Sub-32-bit types need typed literal wrappers (e.g. `short(1)`)
-                // to avoid ambiguous metal::select overloads. For >= 32-bit,
-                // bare literals like `1`, `-1`, `0` are unambiguous.
+                // The literal operands of `metal::select` must have the same
+                // scalar type as `rhs`, otherwise the call is ambiguous.
+                // Sub-32-bit types need typed literal wrappers (e.g.
+                // `short(1)`), and 64-bit types need suffixed literals (e.g.
+                // `1L` / `1uL`). Bare `1` / `1u` are only correct for 32-bit.
                 let (lp, rp) = if scalar.width < 4 {
                     (format!("{type_name}("), ")".to_string())
                 } else {
@@ -6202,10 +6365,10 @@ template <typename A>
                 };
                 match scalar.kind {
                     crate::ScalarKind::Sint => {
-                        let min_val = match scalar.width {
-                            2 => crate::Literal::I16(i16::MIN),
-                            4 => crate::Literal::I32(i32::MIN),
-                            8 => crate::Literal::I64(i64::MIN),
+                        let (min_val, suffix) = match scalar.width {
+                            2 => (crate::Literal::I16(i16::MIN), ""),
+                            4 => (crate::Literal::I32(i32::MIN), ""),
+                            8 => (crate::Literal::I64(i64::MIN), "L"),
                             _ => {
                                 return Err(Error::GenericValidation(format!(
                                     "Unexpected width for scalar {scalar:?}"
@@ -6214,13 +6377,20 @@ template <typename A>
                         };
                         write!(
                             self.out,
-                            "{level}return lhs / metal::select(rhs, {lp}1{rp}, (lhs == "
+                            "{level}return lhs / metal::select(rhs, {lp}1{suffix}{rp}, (lhs == "
                         )?;
                         self.put_literal(min_val)?;
-                        writeln!(self.out, " & rhs == {lp}-1{rp}) | (rhs == {lp}0{rp}));")?
+                        writeln!(
+                            self.out,
+                            " & rhs == {lp}-1{suffix}{rp}) | (rhs == {lp}0{suffix}{rp}));"
+                        )?
                     }
                     crate::ScalarKind::Uint => {
-                        let suffix = if scalar.width < 4 { "" } else { "u" };
+                        let suffix = match scalar.width {
+                            8 => "uL",
+                            4 => "u",
+                            _ => "",
+                        };
                         writeln!(
                             self.out,
                             "{level}return lhs / metal::select(rhs, {lp}1{suffix}{rp}, rhs == {lp}0{suffix}{rp});"
@@ -6282,6 +6452,9 @@ template <typename A>
                     "{type_name} {MOD_FUNCTION}({type_name} lhs, {type_name} rhs) {{"
                 )?;
                 let level = back::Level(1);
+                // See the corresponding comment in the `Divide` arm above:
+                // `metal::select` literal operands must match `rhs`'s scalar
+                // type exactly to avoid overload ambiguity.
                 let (lp, rp) = if scalar.width < 4 {
                     (format!("{type_name}("), ")".to_string())
                 } else {
@@ -6289,10 +6462,10 @@ template <typename A>
                 };
                 match scalar.kind {
                     crate::ScalarKind::Sint => {
-                        let min_val = match scalar.width {
-                            2 => crate::Literal::I16(i16::MIN),
-                            4 => crate::Literal::I32(i32::MIN),
-                            8 => crate::Literal::I64(i64::MIN),
+                        let (min_val, suffix) = match scalar.width {
+                            2 => (crate::Literal::I16(i16::MIN), ""),
+                            4 => (crate::Literal::I32(i32::MIN), ""),
+                            8 => (crate::Literal::I64(i64::MIN), "L"),
                             _ => {
                                 return Err(Error::GenericValidation(format!(
                                     "Unexpected width for scalar {scalar:?}"
@@ -6301,14 +6474,21 @@ template <typename A>
                         };
                         write!(
                             self.out,
-                            "{level}{rhs_type_name} divisor = metal::select(rhs, {lp}1{rp}, (lhs == "
+                            "{level}{rhs_type_name} divisor = metal::select(rhs, {lp}1{suffix}{rp}, (lhs == "
                         )?;
                         self.put_literal(min_val)?;
-                        writeln!(self.out, " & rhs == {lp}-1{rp}) | (rhs == {lp}0{rp}));")?;
+                        writeln!(
+                            self.out,
+                            " & rhs == {lp}-1{suffix}{rp}) | (rhs == {lp}0{suffix}{rp}));"
+                        )?;
                         writeln!(self.out, "{level}return lhs - (lhs / divisor) * divisor;")?
                     }
                     crate::ScalarKind::Uint => {
-                        let suffix = if scalar.width < 4 { "" } else { "u" };
+                        let suffix = match scalar.width {
+                            8 => "uL",
+                            4 => "u",
+                            _ => "",
+                        };
                         writeln!(
                             self.out,
                             "{level}return lhs % metal::select(rhs, {lp}1{suffix}{rp}, rhs == {lp}0{suffix}{rp});"
@@ -7038,6 +7218,9 @@ template <typename A>
                 }
                 crate::Expression::RayQueryGetIntersection { committed, .. } => {
                     self.write_rq_get_intersection_function(module, committed, options)?;
+                }
+                crate::Expression::RayQueryGetCurrentTMax { .. } => {
+                    self.write_rq_get_current_t_max_function(options)?;
                 }
                 _ => {}
             }
@@ -7781,7 +7964,7 @@ template <typename A>
                 };
 
                 if binding == &crate::Binding::BuiltIn(crate::BuiltIn::LocalInvocationIndex) {
-                    local_invocation_index = Some(name_key);
+                    local_invocation_index = Some(name.clone());
                 }
 
                 let ty_name = TypeContext {
@@ -8405,7 +8588,7 @@ template <typename A>
                     module,
                     mod_info,
                     fun_info,
-                    local_invocation_index,
+                    local_invocation_index.as_deref(),
                     ep.stage,
                 )?;
             }
@@ -8442,7 +8625,7 @@ template <typename A>
                             // insert padding initialization, if needed
                             if self
                                 .struct_member_pads
-                                .contains(&(arg.ty, member_index as u32))
+                                .contains_key(&(arg.ty, member_index as u32))
                             {
                                 write!(self.out, "{{}}, ")?;
                             }
@@ -8552,7 +8735,7 @@ template <typename A>
                     mod_info,
                     fun_info,
                     args,
-                    local_invocation_index,
+                    local_invocation_index: local_invocation_index.as_deref(),
                     nested_name: &nested_fun_name,
                     outer_name: &fun_name,
                     out_mesh_info,
@@ -8706,7 +8889,7 @@ mod workgroup_mem_init {
             module: &crate::Module,
             module_info: &valid::ModuleInfo,
             fun_info: &valid::FunctionInfo,
-            local_invocation_index: Option<&NameKey>,
+            local_invocation_index: Option<&str>,
             stage: crate::ShaderStage,
         ) -> BackendResult {
             let level = back::Level(1);
@@ -8715,9 +8898,7 @@ mod workgroup_mem_init {
                 self.out,
                 "{}if ({} == 0u) {{",
                 level,
-                local_invocation_index
-                    .map(|name_key| self.names[name_key].as_str())
-                    .unwrap_or("__local_invocation_index"),
+                local_invocation_index.unwrap_or("__local_invocation_index"),
             )?;
 
             let mut access_stack = AccessStack::new();

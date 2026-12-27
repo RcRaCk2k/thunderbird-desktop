@@ -1,10 +1,11 @@
-import * as pvtsutils from "pvtsutils";
-import * as pvutils from "pvutils";
-import { BaseBlockJson, StringEncoding } from "./BaseBlock";
-import { LocalSimpleStringValueBlockJson } from "./internals/LocalSimpleStringValueBlock";
-import { IDateConvertible } from "./types";
+import { toUint8Array } from "@peculiar/utils";
+import type { BaseBlockJson, StringEncoding } from "./BaseBlock";
+import type { LocalSimpleStringValueBlockJson } from "./internals/LocalSimpleStringValueBlock";
+import type { IDateConvertible } from "./types";
 import { typeStore } from "./TypeStore";
-import { VisibleStringParams, VisibleString } from "./VisibleString";
+import { type VisibleStringParams, VisibleString } from "./VisibleString";
+import { bytesToString } from "./internals/stringUtils";
+import { checkCalendarTime } from "./internals/calendar";
 
 export interface IUTCTime {
   year: number;
@@ -19,12 +20,11 @@ export interface UTCTimeParams extends VisibleStringParams {
   value?: string;
   valueDate?: Date;
 }
-export interface UTCTimeJson extends BaseBlockJson<LocalSimpleStringValueBlockJson>, IUTCTime { }
+export interface UTCTimeJson extends BaseBlockJson<LocalSimpleStringValueBlockJson>, IUTCTime {}
 
 export type DateStringEncoding = StringEncoding | "iso";
 
 export class UTCTime extends VisibleString implements IUTCTime, IDateConvertible {
-
   static {
     typeStore.UTCTime = this;
   }
@@ -38,11 +38,7 @@ export class UTCTime extends VisibleString implements IUTCTime, IDateConvertible
   public minute: number;
   public second: number;
 
-  constructor({
-    value,
-    valueDate,
-    ...parameters
-  }: UTCTimeParams = {}) {
+  constructor({ value, valueDate, ...parameters }: UTCTimeParams = {}) {
     super(parameters);
 
     this.year = 0;
@@ -52,28 +48,27 @@ export class UTCTime extends VisibleString implements IUTCTime, IDateConvertible
     this.minute = 0;
     this.second = 0;
 
-    //#region Create UTCTime from ASN.1 UTC string value
+    // #region Create UTCTime from ASN.1 UTC string value
     if (value) {
       this.fromString(value);
 
       this.valueBlock.valueHexView = new Uint8Array(value.length);
 
-      for (let i = 0; i < value.length; i++)
-        this.valueBlock.valueHexView[i] = value.charCodeAt(i);
+      for (let i = 0; i < value.length; i++) this.valueBlock.valueHexView[i] = value.charCodeAt(i);
     }
-    //#endregion
-    //#region Create GeneralizedTime from JavaScript Date type
+    // #endregion
+    // #region Create GeneralizedTime from JavaScript Date type
     if (valueDate) {
       this.fromDate(valueDate);
       this.valueBlock.valueHexView = new Uint8Array(this.toBuffer());
     }
-    //#endregion
+    // #endregion
     this.idBlock.tagClass = 1; // UNIVERSAL
     this.idBlock.tagNumber = 23; // UTCTime
   }
 
   public override fromBuffer(inputBuffer: ArrayBuffer | Uint8Array): void {
-    this.fromString(String.fromCharCode.apply(null, pvtsutils.BufferSourceConverter.toUint8Array(inputBuffer) as unknown as number[]));
+    this.fromString(bytesToString(toUint8Array(inputBuffer)));
   }
 
   /**
@@ -81,15 +76,26 @@ export class UTCTime extends VisibleString implements IUTCTime, IDateConvertible
    * @returns
    */
   public toBuffer(): ArrayBuffer {
+    this.checkYear();
+
     const str = this.toString(); // TODO use this.valueBlock.value and update toString
 
     const buffer = new ArrayBuffer(str.length);
     const view = new Uint8Array(buffer);
 
-    for (let i = 0; i < str.length; i++)
-      view[i] = str.charCodeAt(i);
+    for (let i = 0; i < str.length; i++) view[i] = str.charCodeAt(i);
 
     return buffer;
+  }
+
+  /**
+   * Throws if the year cannot be encoded
+   */
+  protected checkYear(): void {
+    // UTCTime has a two-digit year, so 1950-2049 is all it can represent (RFC 5280 4.1.2.5.1)
+    if (!(this.year >= 1950 && this.year <= 2049)) {
+      throw new RangeError(`UTCTime year must be between 1950 and 2049, got ${this.year}; use GeneralizedTime instead`);
+    }
   }
 
   /**
@@ -106,45 +112,70 @@ export class UTCTime extends VisibleString implements IUTCTime, IDateConvertible
   }
 
   public toDate(): Date {
-    return (new Date(Date.UTC(this.year, this.month - 1, this.day, this.hour, this.minute, this.second)));
+    return new Date(Date.UTC(this.year, this.month - 1, this.day, this.hour, this.minute, this.second));
   }
 
   public override fromString(inputString: string): void {
-    //#region Parse input string
-    const parser = /(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})Z/ig;
-    const parserArray = parser.exec(inputString);
+    // #region Parse input string
+    // Keep the legacy tolerance for 12-digit Z values while validating the other BER forms.
+    const legacyMatch = /(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})Z/i.exec(inputString);
+    const parserArray = legacyMatch ?? /^(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})?(Z|([+-])(\d{2})(\d{2}))$/i.exec(inputString);
     if (parserArray === null) {
       this.error = "Wrong input string for conversion";
 
       return;
     }
-    //#endregion
-    //#region Store parsed values
+
+    const offsetHour = parseInt(parserArray[9] ?? "0", 10);
+    const offsetMinute = parseInt(parserArray[10] ?? "0", 10);
+    if (offsetHour > 23 || offsetMinute > 59) {
+      this.error = "Wrong input string for conversion";
+
+      return;
+    }
+    // #endregion
+    // #region Store parsed values
     const year = parseInt(parserArray[1], 10);
-    if (year >= 50)
-      this.year = 1900 + year;
+    const fullYear = year >= 50 ? 1900 + year : 2000 + year;
+    const month = parseInt(parserArray[2], 10);
+    const day = parseInt(parserArray[3], 10);
+    const hour = parseInt(parserArray[4], 10);
+    const minute = parseInt(parserArray[5], 10);
+    const second = parseInt(parserArray[6] ?? "0", 10);
 
-    else
-      this.year = 2000 + year;
+    if (!legacyMatch && checkCalendarTime(fullYear, month, day, hour, minute, second)) {
+      this.error = "Wrong input string for conversion";
 
-    this.month = parseInt(parserArray[2], 10);
-    this.day = parseInt(parserArray[3], 10);
-    this.hour = parseInt(parserArray[4], 10);
-    this.minute = parseInt(parserArray[5], 10);
-    this.second = parseInt(parserArray[6], 10);
-    //#endregion
+      return;
+    }
+
+    this.year = fullYear;
+    this.month = month;
+    this.day = day;
+    this.hour = hour;
+    this.minute = minute;
+    this.second = second;
+
+    if (parserArray[8]) {
+      // X.680 defines the signed zone as local time minus UTC.
+      const offset = (offsetHour * 60 + offsetMinute) * (parserArray[8] === "+" ? 1 : -1);
+      this.fromDate(new Date(Date.UTC(this.year, this.month - 1, this.day, this.hour, this.minute - offset, this.second)));
+    }
+
+    this.error = "";
+    // #endregion
   }
 
   public override toString(encoding: DateStringEncoding = "iso"): string {
     if (encoding === "iso") {
-      const outputArray = new Array(7);
+      const outputArray = Array.from<string>({ length: 7 });
 
-      outputArray[0] = pvutils.padNumber(((this.year < 2000) ? (this.year - 1900) : (this.year - 2000)), 2);
-      outputArray[1] = pvutils.padNumber(this.month, 2);
-      outputArray[2] = pvutils.padNumber(this.day, 2);
-      outputArray[3] = pvutils.padNumber(this.hour, 2);
-      outputArray[4] = pvutils.padNumber(this.minute, 2);
-      outputArray[5] = pvutils.padNumber(this.second, 2);
+      outputArray[0] = String(this.year % 100).padStart(2, "0");
+      outputArray[1] = String(this.month).padStart(2, "0");
+      outputArray[2] = String(this.day).padStart(2, "0");
+      outputArray[3] = String(this.hour).padStart(2, "0");
+      outputArray[4] = String(this.minute).padStart(2, "0");
+      outputArray[5] = String(this.second).padStart(2, "0");
       outputArray[6] = "Z";
 
       return outputArray.join("");
@@ -168,5 +199,4 @@ export class UTCTime extends VisibleString implements IUTCTime, IDateConvertible
       second: this.second,
     };
   }
-
 }

@@ -12,7 +12,7 @@ import { XPCOMUtils } from "resource://gre/modules/XPCOMUtils.sys.mjs";
 const lazy = {};
 ChromeUtils.defineLazyGetter(lazy, "log", () => {
   return console.createInstance({
-    prefix: "calendar",
+    logModule: "calendar",
     maxLogLevel: "Warn",
     maxLogLevelPref: "calendar.loglevel",
   });
@@ -1215,7 +1215,7 @@ calItemBase.prototype = {
     }
 
     for (const [name, lines] of propertyLists) {
-      if (lines.length > 1) {
+      if (lines.length > 1 || name == "CONFERENCE") {
         const properties = lines.map(line =>
           cal.icsService.createIcalPropertyFromString(line, true)
         );

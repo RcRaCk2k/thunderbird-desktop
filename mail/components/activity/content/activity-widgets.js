@@ -29,7 +29,7 @@
       if (!this.hasChildNodes()) {
         // fetch the activity and set the base attributes
         this.log = console.createInstance({
-          prefix: "mail.activity",
+          logModule: "mail.activity",
           maxLogLevel: "Warn",
           maxLogLevelPref: "mail.activity.loglevel",
         });
@@ -119,9 +119,9 @@
     });
 
     /**
-     * The time the activity occurred.
+     * The time the activity occurred in milliseconds since the epoch.
      *
-     * @type {number} - The time in milliseconds since the epoch.
+     * @type {number}
      */
     set dateTime(time) {
       const element = this.querySelector(".dateTime");

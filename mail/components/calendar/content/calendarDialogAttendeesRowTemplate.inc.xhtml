@@ -2,8 +2,6 @@
 # License, v. 2.0. If a copy of the MPL was not distributed with this
 # file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-#include calendarDialogAttendeeTemplate.inc.xhtml
-
 <html:template id="calendarDialogAttendeesRowTemplate" xmlns="http://www.w3.org/1999/xhtml">
   <calendar-dialog-row>
     <img
@@ -15,7 +13,7 @@
     <div slot="label">
       <span id="attendeesCount" class="row-label"></span>
     </div>
-    <div slot="content">
+    <div class="attendees-content" slot="content">
       <span class="attendees-summary"></span>
       <ul class="attendees-list"></ul>
     </div>

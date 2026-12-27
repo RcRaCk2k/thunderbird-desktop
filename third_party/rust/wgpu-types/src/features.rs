@@ -30,7 +30,7 @@ mod webgpu_impl {
     //!
     //! Bitmask feature encoding is not defined by the WebGPU specification, and the values
     //! are subject to change.
-    #![allow(missing_docs)]
+    #![allow(missing_docs, reason = "these constants are internal encoding details")]
 
     #[doc(hidden)]
     pub const WEBGPU_FEATURE_CORE_FEATURES_AND_LIMITS: u64 = 1 << 0;
@@ -179,7 +179,7 @@ macro_rules! features_web {
     };
 }
 
-/// Defines the feature bitflags, using [`bitflags_array`](crate::bitflags_array) for storage.
+/// Defines the feature bitflags, using [`bitflags_array!`](crate::bitflags_array!) for storage.
 ///
 /// On top of what `bitflags_array!` accepts, each flag carries feature-specific attributes,
 /// written after its doc comments. These are consumed here rather than passed on to
@@ -687,7 +687,31 @@ features! {
         #[name("wgpu-ray-tracing-pipelines")]
         const EXPERIMENTAL_RAY_TRACING_PIPELINES = 1 << 24;
 
-        // Bit 25 is available.
+        /// ***THIS IS EXPERIMENTAL:*** Features enabled by this may have
+        /// major bugs in it and are expected to be subject to breaking changes, suggestions
+        /// for the API exposed by this should be posted on [the ray-tracing issue](https://github.com/gfx-rs/wgpu/issues/1040)
+        ///
+        /// Allows ray tracing pipeline shaders to use the `hit_object` type, the `hitObject*`
+        /// built-in functions, and `reorderThread`. Reordering lets the hardware group
+        /// invocations by the shader they are about to run, which improves coherence.
+        ///
+        /// Requires [`Features::EXPERIMENTAL_RAY_TRACING_PIPELINES`], and
+        /// `enable wgpu_ray_tracing_invocation_reorder;` in WGSL shaders.
+        ///
+        /// `reorderThread` may have no effect. If
+        /// [`Adapter::ray_tracing_invocation_reorder_mode`] returns
+        /// [`RayTracingInvocationReorderMode::Reorder`], the implementation reports that it is
+        /// likely to reorder invocations.
+        ///
+        /// Supported platforms:
+        /// - Vulkan (with [VK_EXT_ray_tracing_invocation_reorder](https://registry.khronos.org/vulkan/specs/latest/man/html/VK_EXT_ray_tracing_invocation_reorder.html))
+        ///
+        /// This is a native only feature.
+        ///
+        #[doc = link_to_wgpu_docs!(["`Adapter::ray_tracing_invocation_reorder_mode`"]: "struct.Adapter.html#method.ray_tracing_invocation_reorder_mode")]
+        /// [`RayTracingInvocationReorderMode::Reorder`]: crate::RayTracingInvocationReorderMode::Reorder
+        #[name("wgpu-ray-tracing-invocation-reorder")]
+        const EXPERIMENTAL_RAY_TRACING_INVOCATION_REORDER = 1 << 25;
 
         /// Enables multiview render passes and `builtin(view_index)` in vertex/mesh shaders.
         ///
@@ -843,6 +867,8 @@ features! {
         const SHADER_EARLY_DEPTH_TEST = 1 << 36;
         /// Allows shaders to use i64 and u64.
         ///
+        /// Requires `enable wgpu_int64;` in WGSL shaders.
+        ///
         /// Supported platforms:
         /// - Vulkan
         /// - DX12 (DXC only)
@@ -919,9 +945,31 @@ features! {
         #[name("wgpu-shader-int64-atomic-all-ops")]
         const SHADER_INT64_ATOMIC_ALL_OPS = 1 << 43;
 
-        // Bit 44 is available.
+        /// Allows querying the subgroup size of a compute pipeline with
+        /// `ComputePipeline::get_subgroup_size`.
+        ///
+        /// Supported platforms:
+        /// - Metal
+        ///
+        /// This is a native only feature.
+        #[name("wgpu-compute-pipeline-subgroup-size")]
+        const COMPUTE_PIPELINE_SUBGROUP_SIZE = 1 << 44;
 
-        // Bit 45 is available.
+        /// ***THIS IS EXPERIMENTAL:*** Features enabled by this may have
+        /// major bugs in it and are expected to be subject to breaking changes, suggestions
+        /// for the API exposed by this should be posted on [the ray-tracing issue](https://github.com/gfx-rs/wgpu/issues/1040)
+        ///
+        /// Allows `RayTracingPass::trace_rays_indirect`, which reads the number of rays from a
+        /// buffer.
+        ///
+        /// Requires [`Features::EXPERIMENTAL_RAY_TRACING_PIPELINES`].
+        ///
+        /// Supported platforms:
+        /// - Vulkan (with `rayTracingPipelineTraceRaysIndirect`)
+        ///
+        /// This is a native only feature.
+        #[name("wgpu-ray-tracing-pipelines-indirect")]
+        const EXPERIMENTAL_RAY_TRACING_PIPELINES_INDIRECT = 1 << 45;
 
         /// Enables R64Uint image atomic min and max.
         ///
@@ -1089,14 +1137,13 @@ features! {
         /// matrix multiply-accumulate operations on small tiles of data, enabling
         /// hardware-accelerated matrix math.
         ///
-        /// **Current limitations:** The implementation currently only supports 8x8 f32 matrices.
-        /// On Vulkan, support is determined by querying `vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR`
-        /// for configurations matching 8x8x8 f32. Most Vulkan implementations (NVIDIA, AMD) primarily
-        /// support f16 inputs at larger sizes (e.g., 16x16), so Vulkan support may be limited.
-        ///
         /// Supported platforms:
         /// - Metal (with MSL 2.3+ and Apple7+/Mac2+, using simdgroup matrix operations)
-        /// - Vulkan (with [VK_KHR_cooperative_matrix](https://registry.khronos.org/vulkan/specs/latest/man/html/VK_KHR_cooperative_matrix.html), if 8x8 f32 is supported)
+        /// - Vulkan (with [VK_KHR_cooperative_matrix](https://registry.khronos.org/vulkan/specs/latest/man/html/VK_KHR_cooperative_matrix.html))
+        ///
+        /// A shader may use only the configurations reported by the adapter's
+        /// [`CooperativeMatrixProperties`](crate::CooperativeMatrixProperties). `wgpu`
+        /// passes that set to shader validation.
         ///
         /// This is a native only feature.
         #[name("wgpu-cooperative-matrix")]
@@ -1595,7 +1642,9 @@ impl Features {
                     | FeaturesWGPU::EXPERIMENTAL_RAY_QUERY.bits()
                     | FeaturesWGPU::EXPERIMENTAL_RAY_HIT_VERTEX_RETURN.bits()
                     | FeaturesWGPU::EXPERIMENTAL_COOPERATIVE_MATRIX.bits()
-                    | FeaturesWGPU::EXPERIMENTAL_RAY_TRACING_PIPELINES.bits(),
+                    | FeaturesWGPU::EXPERIMENTAL_RAY_TRACING_PIPELINES.bits()
+                    | FeaturesWGPU::EXPERIMENTAL_RAY_TRACING_INVOCATION_REORDER.bits()
+                    | FeaturesWGPU::EXPERIMENTAL_RAY_TRACING_PIPELINES_INDIRECT.bits(),
             ),
             FeaturesWebGPU::empty(),
         )

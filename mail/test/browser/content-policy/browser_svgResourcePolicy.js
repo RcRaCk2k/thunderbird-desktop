@@ -25,6 +25,12 @@ var folder;
 var gMsgNo = -1;
 
 add_setup(async () => {
+  // Gecko blocks all non-data: loads from external resource documents by
+  // default (bug 2072527); turn that off so the remote content policy is
+  // what's tested.
+  await SpecialPowers.pushPrefEnv({
+    set: [["svg.external-resource-document.only-allow-data-urls", false]],
+  });
   folder = await create_folder("svgResourcePolicy");
   registerCleanupFunction(() => {
     folder.deleteSelf(null);
@@ -80,7 +86,7 @@ async function displayMessage(subject, importURL) {
   await be_in_folder(folder);
   const msgDbHdr = addToFolder(subject, filterMessageBody(importURL));
   const msgHdr = await select_click_row(gMsgNo, AccessibilityUtils);
-  Assert.equal(msgDbHdr, msgHdr, "selected message should be the new one");
+  Assert.ok(msgDbHdr.equals(msgHdr), "selected message should be the new one");
   await assert_selected_and_displayed(gMsgNo);
 }
 

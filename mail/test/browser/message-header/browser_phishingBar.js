@@ -217,10 +217,7 @@ add_task(async function test_ignore_phishing_warning_from_eml_attachment() {
 
   // Open the attached message.
   const newWindowPromise = promise_new_window("mail:messageWindow");
-  aboutMessage.document
-    .getElementById("attachmentList")
-    .getItemAtIndex(0)
-    .attachment.open();
+  aboutMessage.currentAttachments[0].open(aboutMessage.browsingContext);
   const msgc2 = await newWindowPromise;
   await wait_for_message_display_completion(msgc2, true);
 
@@ -233,7 +230,7 @@ add_task(async function test_ignore_phishing_warning_from_eml_attachment() {
 
   await BrowserTestUtils.closeWindow(msgc2);
   await BrowserTestUtils.closeWindow(msgc);
-}).skip(); // TODO: fix broken feature. Disabled in bug 1787094
+});
 
 /**
  * Test that when viewing a message with an auto-linked ip address, we don't
@@ -368,12 +365,11 @@ add_task(async function test_phishing_warning_for_non_local_IP() {
 add_task(async function test_phishing_warning_for_action_form() {
   await be_in_folder(folder);
   await select_click_row(-7, AccessibilityUtils);
-  assert_notification_displayed(
+  await wait_for_notification_to_show(
     get_about_message(),
     kBoxId,
-    kNotificationValue,
-    true
-  ); // shown
+    kNotificationValue
+  );
 
   Assert.report(
     false,

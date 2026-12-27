@@ -1,19 +1,19 @@
-import * as pvtsutils from "pvtsutils";
-import { IBerConvertible } from "./types";
+import { toUint8Array } from "@peculiar/utils";
+import type { IBerConvertible } from "./types";
 import { EMPTY_VIEW } from "./internals/constants";
 
 export interface IRawData {
   data: ArrayBuffer;
 }
 
-export type RawDataParams = Partial<IRawData>;
+export type RawDataParams = {
+  data?: ArrayBuffer | Uint8Array;
+};
 
 /**
  * Special class providing ability to have "toBER/fromBER" for raw ArrayBuffer
  */
 export class RawData implements IBerConvertible {
-
-
   /**
    * @deprecated Since v3.0.0
    */
@@ -24,8 +24,8 @@ export class RawData implements IBerConvertible {
   /**
    * @deprecated Since v3.0.0
    */
-  public set data(value: ArrayBuffer) {
-    this.dataView = pvtsutils.BufferSourceConverter.toUint8Array(value);
+  public set data(value: ArrayBuffer | Uint8Array) {
+    this.dataView = toUint8Array(value);
   }
 
   /**
@@ -34,18 +34,17 @@ export class RawData implements IBerConvertible {
   public dataView: Uint8Array;
 
   constructor({ data = EMPTY_VIEW }: RawDataParams = {}) {
-    this.dataView = pvtsutils.BufferSourceConverter.toUint8Array(data);
+    this.dataView = toUint8Array(data);
   }
 
   public fromBER(inputBuffer: ArrayBuffer | Uint8Array, inputOffset: number, inputLength: number): number {
     const endLength = inputOffset + inputLength;
-    this.dataView = pvtsutils.BufferSourceConverter.toUint8Array(inputBuffer).subarray(inputOffset, endLength);
+    this.dataView = toUint8Array(inputBuffer).subarray(inputOffset, endLength);
 
     return endLength;
   }
 
-  public toBER(sizeOnly?: boolean): ArrayBuffer {
+  public toBER(_sizeOnly?: boolean): ArrayBuffer {
     return this.dataView.slice().buffer;
   }
-
 }

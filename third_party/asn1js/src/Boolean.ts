@@ -1,12 +1,11 @@
-import { BaseBlock, BaseBlockJson, BaseBlockParams } from "./BaseBlock";
-import { LocalBooleanValueBlockParams, LocalBooleanValueBlock, LocalBooleanValueBlockJson } from "./internals/LocalBooleanValueBlock";
+import { BaseBlock, type BaseBlockJson, type BaseBlockParams } from "./BaseBlock";
+import { type LocalBooleanValueBlockParams, LocalBooleanValueBlock, type LocalBooleanValueBlockJson } from "./internals/LocalBooleanValueBlock";
 import { typeStore } from "./TypeStore";
 
-export interface BooleanParams extends BaseBlockParams, LocalBooleanValueBlockParams { }
+export interface BooleanParams extends BaseBlockParams, LocalBooleanValueBlockParams {}
 export type BooleanJson = BaseBlockJson<LocalBooleanValueBlockJson>;
 
 export class Boolean extends BaseBlock<LocalBooleanValueBlock, LocalBooleanValueBlockJson> {
-
   static {
     typeStore.Boolean = this;
   }
@@ -18,6 +17,7 @@ export class Boolean extends BaseBlock<LocalBooleanValueBlock, LocalBooleanValue
   public getValue(): boolean {
     return this.valueBlock.value;
   }
+
   /**
    * Sets value
    * @param value Boolean value
@@ -37,7 +37,6 @@ export class Boolean extends BaseBlock<LocalBooleanValueBlock, LocalBooleanValue
   }
 
   protected override onAsciiEncoding(): string {
-    return `${(this.constructor as typeof Boolean).NAME} : ${this.getValue}`;
+    return `${(this.constructor as typeof Boolean).NAME} : ${this.getValue()}`;
   }
-
 }

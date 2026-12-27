@@ -35,7 +35,8 @@ ChromeUtils.defineESModuleGetters(lazy, {
   cal: "resource:///modules/calendar/calUtils.sys.mjs",
   ChatCore: "resource:///modules/chatHandler.sys.mjs",
   ExtensionSupport: "resource:///modules/ExtensionSupport.sys.mjs",
-  checkInstalledExtensions: "resource:///modules/ExtensionUtilities.sys.mjs",
+  checkInstalledExtensions:
+    "moz-src:///comm/mail/components/extensions/ExtensionUtilities.sys.mjs",
   ExtensionsUI: "resource:///modules/ExtensionsUI.sys.mjs",
   MailUtils: "resource:///modules/MailUtils.sys.mjs",
   InAppNotifications:
@@ -131,6 +132,13 @@ const JSPROCESSACTORS = {
         // notifications are only handled to properly deny requests.
         "PeerConnection:request",
       ],
+    },
+    safeForUntrustedWebProcess: true,
+  },
+  MailMessageObserver: {
+    child: {
+      esModuleURI: "resource:///actors/MailMessageChild.sys.mjs",
+      observers: ["webnavigation-create", "webnavigation-destroy"],
     },
     safeForUntrustedWebProcess: true,
   },
@@ -263,6 +271,7 @@ const JSWINDOWACTORS = {
       esModuleURI: "resource:///actors/MailMessageChild.sys.mjs",
       events: { click: {}, resize: {}, visibilitychange: {} },
     },
+    safeForUntrustedWebProcess: true,
     messageManagerGroups: ["mail-message"],
   },
 
@@ -1575,7 +1584,6 @@ class PreferenceTelemetry {
     "mail.fixed_width_messages",
 
     // Colors
-    "browser.display.use_system_colors",
     "layout.css.always_underline_links",
 
     // Read receipts

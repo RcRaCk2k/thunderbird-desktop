@@ -3,7 +3,6 @@
  * file, you can obtain one at http://mozilla.org/MPL/2.0/. */
 
 /* globals mailContextMenu */ // mailContext.js
-/* globals CrossFolderNavigation */ // msgViewNavigation.js
 /* globals ThreadPaneColumns */ // about3pane.js
 
 var { MailServices } = ChromeUtils.importESModule(
@@ -130,17 +129,6 @@ var commandController = {
     cmd_redirect: Ci.nsIMsgCompType.Redirect,
     cmd_editAsNew: Ci.nsIMsgCompType.EditAsNew,
   },
-  _navigationCommands: {
-    cmd_goForward: Ci.nsMsgNavigationType.forward,
-    cmd_goBack: Ci.nsMsgNavigationType.back,
-    cmd_nextUnreadMsg: Ci.nsMsgNavigationType.nextUnreadMessage,
-    cmd_nextUnreadThread: Ci.nsMsgNavigationType.nextUnreadThread,
-    cmd_nextMsg: Ci.nsMsgNavigationType.nextMessage,
-    cmd_nextFlaggedMsg: Ci.nsMsgNavigationType.nextFlagged,
-    cmd_previousMsg: Ci.nsMsgNavigationType.previousMessage,
-    cmd_previousUnreadMsg: Ci.nsMsgNavigationType.previousUnreadMessage,
-    cmd_previousFlaggedMsg: Ci.nsMsgNavigationType.previousFlagged,
-  },
   _viewCommands: {
     cmd_markAsNotJunk: Ci.nsMsgViewCommandType.unjunk,
     cmd_watchThread: Ci.nsMsgViewCommandType.toggleThreadWatched,
@@ -238,14 +226,14 @@ var commandController = {
       for (const index of gDBView.getIndicesForSelection()) {
         threads.add(gDBView.getThreadContainingIndex(index));
       }
-      const selectedMessages = new Set();
+      const threadMessages = new Set();
       for (const thread of threads) {
         for (let i = 0; i < thread.numChildren; i++) {
-          selectedMessages.add(thread.getChildHdrAt(i));
+          threadMessages.add(thread.getChildHdrAt(i));
         }
       }
       // Can a thread be in multiple folders? In the new database, sure!
-      MailUtils.batchByFolder(selectedMessages, (folder, messages) =>
+      MailUtils.batchByFolder(threadMessages, (folder, messages) =>
         folder.markMessagesRead(messages, true)
       );
     },
@@ -363,7 +351,10 @@ var commandController = {
       } else {
         MailUtils.batchByFolder(
           gDBView.getSelectedMsgHdrs(),
-          (folder, messages) =>
+          (folder, messages) => {
+            if (folder == destFolder) {
+              return;
+            }
             MailServices.copy.copyMessages(
               folder,
               messages,
@@ -372,7 +363,8 @@ var commandController = {
               null /* listener */,
               true /* interactive */,
               true /* allowUndo */
-            )
+            );
+          }
         );
       }
       Services.prefs.setStringPref(
@@ -592,7 +584,6 @@ var commandController = {
   supportsCommand(command) {
     return (
       command in this._composeCommands ||
-      command in this._navigationCommands ||
       command in this._viewCommands ||
       command in this._callbackCommands
     );
@@ -620,22 +611,6 @@ var commandController = {
     }
 
     const isDummyMessage = !gViewWrapper.isSynthetic && !gFolder;
-
-    if (["cmd_goBack", "cmd_goForward"].includes(command)) {
-      const activeMessageHistory = (
-        window.messageBrowser?.contentWindow ?? window
-      ).messageHistory;
-      const relPos = command === "cmd_goBack" ? -1 : 1;
-      if (relPos === -1 && activeMessageHistory.canPop(0)) {
-        return !isDummyMessage;
-      }
-      return !isDummyMessage && activeMessageHistory.canPop(relPos);
-    }
-
-    if (command in this._navigationCommands) {
-      return !isDummyMessage;
-    }
-
     const numSelectedMessages = isDummyMessage
       ? 1
       : Number(gDBView?.numSelected);
@@ -752,13 +727,21 @@ var commandController = {
       case "cmd_editDraftMsg":
         return (
           numSelectedMessages >= 1 &&
-          folder()?.isSpecialFolder(Ci.nsMsgFolderFlags.Drafts, true)
+          !!(
+            folder()?.getNearestFlags(
+              Ci.nsMsgFolderFlags.Drafts | Ci.nsMsgFolderFlags.Templates
+            ) & Ci.nsMsgFolderFlags.Drafts
+          )
         );
       case "cmd_newMsgFromTemplate":
       case "cmd_editTemplateMsg":
         return (
           numSelectedMessages >= 1 &&
-          folder()?.isSpecialFolder(Ci.nsMsgFolderFlags.Templates, true)
+          !!(
+            folder()?.getNearestFlags(
+              Ci.nsMsgFolderFlags.Drafts | Ci.nsMsgFolderFlags.Templates
+            ) & Ci.nsMsgFolderFlags.Templates
+          )
         );
       case "cmd_replyGroup":
         return (
@@ -856,17 +839,6 @@ var commandController = {
 
     if (command in this._composeCommands) {
       this._composeMsgByType(this._composeCommands[command], ...args);
-      return;
-    }
-
-    if (command in this._navigationCommands) {
-      if (parent.location.href == "about:3pane") {
-        // If we're in about:message inside about:3pane, it's the parent
-        // window that needs to advance to the next message.
-        parent.commandController.doCommand(command, ...args);
-      } else {
-        this._navigate(this._navigationCommands[command]);
-      }
       return;
     }
 
@@ -1061,129 +1033,6 @@ var commandController = {
       autodetectCharset
     );
   },
-
-  _navigate(navigationType) {
-    if (
-      [Ci.nsMsgNavigationType.back, Ci.nsMsgNavigationType.forward].includes(
-        navigationType
-      )
-    ) {
-      const { messageHistory } = window.messageBrowser?.contentWindow ?? window;
-      const noCurrentMessage = messageHistory.canPop(0);
-      let relativePosition = -1;
-      if (navigationType === Ci.nsMsgNavigationType.forward) {
-        relativePosition = 1;
-      } else if (noCurrentMessage) {
-        relativePosition = 0;
-      }
-      const newMessageURI = messageHistory.pop(relativePosition)?.messageURI;
-      if (!newMessageURI) {
-        return;
-      }
-      const msgHdr =
-        MailServices.messageServiceFromURI(newMessageURI).messageURIToMsgHdr(
-          newMessageURI
-        );
-      if (msgHdr) {
-        if (window.threadPane) {
-          window.selectMessage(msgHdr);
-        } else {
-          window.displayMessage(newMessageURI);
-        }
-      }
-      return;
-    }
-
-    const resultKey = { value: nsMsgKey_None };
-    const resultIndex = { value: nsMsgViewIndex_None };
-    const threadIndex = {};
-
-    let expandCurrentThread = false;
-    const currentIndex = window.threadTree
-      ? window.threadTree.currentIndex
-      : -1;
-    let addedRowsByViewNavigate = 0;
-
-    // If we're doing next unread, and a collapsed thread is selected, and
-    // the top level message is unread, just set the result manually to
-    // the top level message, without using viewNavigate.
-    if (
-      navigationType == Ci.nsMsgNavigationType.nextUnreadMessage &&
-      currentIndex != -1 &&
-      gViewWrapper.isCollapsedThreadAtIndex(currentIndex) &&
-      !(gDBView.getFlagsAt(currentIndex) & Ci.nsMsgMessageFlags.Read)
-    ) {
-      expandCurrentThread = true;
-      resultIndex.value = currentIndex;
-      resultKey.value = gDBView.getKeyAt(currentIndex);
-    } else {
-      const countBefore = gDBView.rowCount;
-      gDBView.viewNavigate(
-        navigationType,
-        resultKey,
-        resultIndex,
-        threadIndex,
-        true
-      );
-      addedRowsByViewNavigate = gDBView.rowCount - countBefore;
-      if (resultIndex.value == nsMsgViewIndex_None) {
-        CrossFolderNavigation(navigationType, this._navigate);
-        return;
-      }
-      if (resultKey.value == nsMsgKey_None) {
-        return;
-      }
-    }
-
-    if (window.threadTree) {
-      if (
-        gDBView.selection.count == 1 &&
-        window.threadTree.selectedIndex == resultIndex.value &&
-        !expandCurrentThread
-      ) {
-        return;
-      }
-      const addedRows = Math.max(
-        addedRowsByViewNavigate,
-        window.threadTree.expandRowAtIndex(resultIndex.value)
-      );
-      // Do an instant scroll before setting the index to avoid animation.
-      window.threadTree.scrollToIndex(resultIndex.value, true);
-      window.threadTree.selectedIndex = resultIndex.value;
-      // If the thread index has not been determined by viewNavigate(), its
-      // return value will be either 0 or nsMsgViewIndex_None.
-      const firstIndex =
-        threadIndex.value == 0 || threadIndex.value == nsMsgViewIndex_None
-          ? resultIndex.value
-          : threadIndex.value;
-      // Scroll the thread to the most reasonable position.
-      window.threadTree.scrollExpandedRowIntoView(
-        resultIndex.value,
-        addedRows,
-        false,
-        firstIndex
-      );
-      // Focus the thread tree, unless the message pane has focus.
-      if (
-        Services.focus.focusedWindow !=
-        window.messageBrowser.contentWindow?.getMessagePaneBrowser()
-          .contentWindow
-      ) {
-        // There's something strange going on here – calling `focus`
-        // immediately can cause the scroll position to return to where it was
-        // before changing folders, which starts a cascade of "scroll" events
-        // until the tree scrolls to the top.
-        setTimeout(() => window.threadTree.table.body.focus());
-      }
-    } else {
-      if (window.gMessage.messageKey == resultKey.value) {
-        return;
-      }
-
-      gDBView.selection.select(resultIndex.value);
-      window.displayMessage(gDBView.URIForFirstSelectedMessage, gViewWrapper);
-    }
-  },
 };
 // Add the controller to this window's controllers, so that built-in commands
 // such as cmd_selectAll run our code instead of the default code.
@@ -1298,6 +1147,7 @@ var dbViewWrapperListener = {
     for (const col of ThreadPaneColumns.getCustomColumns()) {
       gDBView.addColumnHandler(col.id, col.handler);
     }
+    window.threadPane.updateCardColumns();
     window.threadPane.setTreeView(gDBView);
     window.threadPane.restoreSortIndicator();
     window.threadPane.restoreThreadState(gViewWrapper.isSingleFolder);

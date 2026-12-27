@@ -65,7 +65,6 @@ messenger.jar:
     content/messenger/migrationProgress.xhtml       (content/migrationProgress.xhtml)
     content/messenger/msgHdrView.js                 (content/msgHdrView.js)
     content/messenger/msgSecurityPane.js            (content/msgSecurityPane.js)
-    content/messenger/msgViewNavigation.js          (content/msgViewNavigation.js)
     content/messenger/multimessageview.js           (content/multimessageview.js)
     content/messenger/multimessageview.xhtml        (content/multimessageview.xhtml)
     content/messenger/newTagDialog.js               (content/newTagDialog.js)
@@ -99,6 +98,7 @@ messenger.jar:
     content/messenger/FolderCommands.mjs            (content/modules/FolderCommands.mjs)
     content/messenger/FolderReorderListener.mjs     (content/modules/FolderReorderListener.mjs)
     content/messenger/FolderSelectionDataAdapter.mjs (content/modules/FolderSelectionDataAdapter.mjs)
+    content/messenger/mailTabNavigation.mjs         (content/modules/mailTabNavigation.mjs)
     content/messenger/SubscribeCommands.mjs         (content/modules/SubscribeCommands.mjs)
     content/messenger/ThreadPaneColumns.mjs         (content/modules/ThreadPaneColumns.mjs)
     content/messenger/TreeDataAdapter.mjs           (content/modules/TreeDataAdapter.mjs)
@@ -149,7 +149,8 @@ messenger.jar:
 
 *   content/messenger/buildconfig.html              (content/buildconfig.html)
 % override chrome://global/content/buildconfig.html chrome://messenger/content/buildconfig.html
-% override chrome://global/locale/appstrings.properties chrome://messenger/locale/appstrings.properties
+    content/messenger/aboutNetErrorAppConfig.mjs    (content/aboutNetErrorAppConfig.mjs)
+% override chrome://global/content/neterror/aboutNetErrorAppConfig.mjs chrome://messenger/content/aboutNetErrorAppConfig.mjs
 
 comm.jar:
 % content communicator %content/communicator/

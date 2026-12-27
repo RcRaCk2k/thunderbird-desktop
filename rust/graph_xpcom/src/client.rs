@@ -64,8 +64,8 @@ const GRAPH_MAXIMUM_BATCH_SIZE: usize = 20;
 /// throttled/rate-limited. Set to 30s.
 const MIN_BACKOFF: Duration = Duration::from_secs(30);
 
-/// The maximum amount of time to wait before retrying a rate-limited request
-/// (fallback only, when the server sends no `Retry-After`). Kept short: an
+/// The maximum amount of time to wait before retrying a rate-limited request,
+/// also if the server asks for a longer delay with `Retry-After`. Kept short: an
 /// interactive operation such as sending a message should surface an error
 /// rather than silently retry for many minutes.
 const MAX_BACKOFF: Duration = Duration::from_secs(300);
@@ -74,21 +74,23 @@ const MAX_BACKOFF: Duration = Duration::from_secs(300);
 /// for a request that's being throttled/rate-limited.
 const EXP_BACKOFF_FACTOR: u32 = 2;
 
+/// The minimum amount of time to allow for throttling from a Retry-After header
+/// in a response.
+const MIN_THROTTLE: Duration = Duration::from_secs(1);
+
 /// How many times a rate-limited (429) request is retried before the 429 is
 /// surfaced to the caller as an error instead of retrying again.
 const MAX_RATE_LIMIT_RETRIES: u32 = 5;
 
-/// Upper bound applied to a server-provided `Retry-After` value, so a bogus or
-/// hostile header can't park a request for a very long time.
-const MAX_RETRY_AFTER: Duration = Duration::from_secs(300);
-
-/// A [`ResponseProcessor`] that decides how long to wait before retrying a
-/// request that is being rate-limited (HTTP 429).
+/// A [`ResponseProcessor`] that calculates the amount of time to wait if the
+/// request is being rate-limited (as indicated by a 429 status code).
 ///
-/// When Graph includes a `Retry-After` header we honour it (clamped to
-/// [`MAX_RETRY_AFTER`]); otherwise we fall back to [exponential backoff]
-/// starting at [`MIN_BACKOFF`], capped at [`MAX_BACKOFF`], multiplied by
-/// [`EXP_BACKOFF_FACTOR`] each time. After [`MAX_RATE_LIMIT_RETRIES`] attempts
+/// If the response includes a `Retry-After` header expressed in seconds, we
+/// make the [`OperationSender`] wait for that amount of time (capped at
+/// [`MAX_BACKOFF`]). Otherwise, we make it perform [exponential backoff]
+/// instead. This backoff starts at [`MIN_BACKOFF`], and is capped at
+/// [`MAX_BACKOFF`], increasing each time using the multiplication factor
+/// defined in [`EXP_BACKOFF_FACTOR`]. After [`MAX_RATE_LIMIT_RETRIES`] retries,
 /// the 429 is surfaced to the caller as an error instead of retrying forever.
 ///
 /// [exponential backoff]: https://en.wikipedia.org/wiki/Exponential_backoff
@@ -119,6 +121,18 @@ impl GraphResponseProcessor {
 
         backoff_delay
     }
+}
+
+/// Reads the delay specified by the response's `Retry-After` header, if any.
+///
+/// Only the delay-seconds form of the header is supported, since it is the
+/// only one documented for Graph. `None` is returned if the header is missing
+/// or its value can't be parsed.
+fn retry_after_delay(resp: &Response) -> Option<Duration> {
+    let values = resp.header("Retry-After").ok()?;
+    let seconds = values.first()?.trim().parse::<u64>().ok()?;
+
+    Some(Duration::from_secs(seconds))
 }
 
 /// Check if the given error response indicates we should invalidate our sync
@@ -209,20 +223,24 @@ impl ResponseProcessor for GraphResponseProcessor {
     ) -> Result<ControlFlow<Self::ReturnValue, Duration>, Self::Error> {
         let code = resp.status()?;
 
-        // If we're getting rate-limited, wait and retry: honour the server's
-        // `Retry-After` hint when it sends one, otherwise use exponential
-        // backoff. After `MAX_RATE_LIMIT_RETRIES` we stop and let the 429
-        // surface as an error, so an interactive operation doesn't hang
-        // indefinitely.
+        // If we're getting rate-limited, figure out how long to wait and
+        // instruct the `OperationSender` to wait for that amount of time. After
+        // `MAX_RATE_LIMIT_RETRIES` we stop and let the 429 surface as an error,
+        // so an interactive operation doesn't hang indefinitely.
         if let StatusCode(429) = code {
             self.rate_limit_retries += 1;
             if self.rate_limit_retries <= MAX_RATE_LIMIT_RETRIES {
-                let delay = retry_after_delay(&resp).unwrap_or_else(|| self.backoff_delay());
-                log::warn!(
-                    "Rate-limit hit ({}/{MAX_RATE_LIMIT_RETRIES}); waiting {}s before retry: {name}",
-                    self.rate_limit_retries,
-                    delay.as_secs(),
-                );
+                let delay = match retry_after_delay(&resp) {
+                    Some(delay) => {
+                        log::debug!("Rate-limit hit: {name}, server requested a delay of {delay:?}");
+                        // Only allow values in the range [MIN_THROTTLE, MAX_BACKOFF].
+                        delay.clamp(MIN_THROTTLE, MAX_BACKOFF)
+                    }
+                    None => {
+                        log::debug!("Rate-limit hit: {name}, using exponential backoff");
+                        self.backoff_delay()
+                    }
+                };
                 return Ok(ControlFlow::Continue(delay));
             }
             log::error!(
@@ -238,20 +256,6 @@ impl ResponseProcessor for GraphResponseProcessor {
             .map(ControlFlow::Break)
             .map_err(Into::into)
     }
-}
-
-/// Parse a `Retry-After` response header into a wait [`Duration`].
-///
-/// Microsoft Graph sends `Retry-After` as an integer number of seconds. A
-/// missing header, an HTTP-date form, or an unparseable value all yield `None`
-/// (the caller then falls back to exponential backoff). The result is clamped
-/// to `[1s, MAX_RETRY_AFTER]`.
-fn retry_after_delay(resp: &Response) -> Option<Duration> {
-    let values = resp.header("Retry-After").ok()?;
-    let seconds: u64 = values.first()?.trim().parse().ok()?;
-    Some(Duration::from_secs(
-        seconds.clamp(1, MAX_RETRY_AFTER.as_secs()),
-    ))
 }
 
 /// The result from a Graph operation, containing either the HTTP response or an

@@ -600,19 +600,18 @@ nsresult nsMsgGroupView::OnNewHeader(nsIMsgDBHdr* newHdr, nsMsgKey aParentKey,
         // GetRowCount().
         // (msgIndexInThread states - new thread: 0, old thread at root: 1).
         if (newThread && GroupViewUsesDummyRow())
-          NoteChange(threadIndex, 2, nsMsgViewNotificationCode::insertOrDelete);
+          NoteChange(threadIndex, 2, eNotificationCode::insertOrDelete);
         else
           NoteChange(threadIndex + msgIndexInThread, 1,
-                     nsMsgViewNotificationCode::insertOrDelete);
+                     eNotificationCode::insertOrDelete);
 
         numRowsToInvalidate = msgIndexInThread;
       } else if (newThread) {
         // We still need the addition notification for new threads when elided.
-        NoteChange(threadIndex, 1, nsMsgViewNotificationCode::insertOrDelete);
+        NoteChange(threadIndex, 1, eNotificationCode::insertOrDelete);
       }
 
-      NoteChange(threadIndex, numRowsToInvalidate,
-                 nsMsgViewNotificationCode::changed);
+      NoteChange(threadIndex, numRowsToInvalidate, eNotificationCode::changed);
     }
   }
 
@@ -704,7 +703,7 @@ nsMsgGroupView::OnHdrDeleted(nsIMsgDBHdr* aHdrDeleted, nsMsgKey aParentKey,
                       m_flags[viewIndexOfThread], 0);
         }
       }
-      NoteChange(viewIndexOfThread, 1, nsMsgViewNotificationCode::changed);
+      NoteChange(viewIndexOfThread, 1, eNotificationCode::changed);
     }
   }
   groupThread->GetNumChildren(&numChildren);
@@ -722,6 +721,17 @@ nsMsgGroupView::GetRowProperties(int32_t aRow, nsAString& aProperties) {
 
   if (m_flags[aRow] & MSG_VIEW_FLAG_DUMMY) {
     aProperties.AssignLiteral("dummy");
+
+    nsCOMPtr<nsIMsgThread> thread;
+    nsresult rv = GetThreadContainingIndex(aRow, getter_AddRefs(thread));
+    NS_ENSURE_SUCCESS(rv, rv);
+    uint32_t numUnreadChildren;
+    rv = thread->GetNumUnreadChildren(&numUnreadChildren);
+    NS_ENSURE_SUCCESS(rv, rv);
+    if (numUnreadChildren > 0) {
+      aProperties.Append(u" hasUnread");
+    }
+
     return NS_OK;
   }
 

@@ -119,10 +119,6 @@
     &:enabled {
       color: var(--button-hover-text-color);
       box-shadow: var(--button-pressed-shadow);
-
-      &:hover {
-        background-color: var(--toolbar-button-hover-checked-color);
-      }
     }
   }
 
@@ -283,19 +279,19 @@
 
   &.link-button {
     background-color: transparent;
-    color: var(--button-link-text-color);
+    color: var(--link-color);
+    text-decoration: underline;
     border-color: transparent;
 
     &:hover {
       background-color: transparent;
-      color: var(--button-link-text-color);
+      color: var(--link-color-hover);
       border-color: transparent;
-      text-decoration: underline;
       cursor: pointer;
 
       &:active {
         background-color: transparent;
-        color: var(--button-link-active-text-color);
+        color: var(--link-color-active);
         border-color: transparent;
       }
     }
@@ -360,10 +356,6 @@
       background-color: var(--button-primary-background-color);
       border-color: var(--button-primary-border-color);
       box-shadow: var(--button-pressed-indicator-shadow);
-    }
-
-    &:hover {
-      background-color: var(--toolbar-button-hover-checked-color);
     }
   }
 
@@ -529,7 +521,7 @@
     font-size: 0.75rem;
     line-height: 1;
     font-weight: bold;
-    border: 1px solid color-mix(in srgb, var(--layout-border-2) 60%, transparent);
+    border: 1px solid var(--color-surface-border);
     border-radius: 3px;
     display: inline-block;
     padding: 2px 3px;
@@ -786,8 +778,8 @@
   text-align: center;
   display: inline-block;
 
-  color: var(--color-surface-base);
-  background-color: var(--color-primary-default);
+  color: var(--selected-item-text-color);
+  background-color: var(--selected-item-color);
 
   &.beta {
     color: var(--color-secondary-soft);

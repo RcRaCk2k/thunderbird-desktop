@@ -2,6 +2,10 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
+// Don't lint this on Rust 1.95.0, the _only_ version where it triggers.
+// Later Rust seems to be a bit smarter.
+#![allow(clippy::collapsible_match)]
+
 use std::borrow::Cow;
 use std::char;
 #[cfg(feature = "sqlite")]
@@ -225,7 +229,7 @@ impl DualLabeledCounterMetric {
     /// # Returns
     ///
     /// The number of errors reported.
-    pub fn test_get_num_recorded_errors(&self, error: ErrorType) -> i32 {
+    pub fn test_get_num_recorded_errors(&self, error: ErrorType) -> u32 {
         crate::block_on_dispatcher();
         crate::core::with_glean(|glean| {
             test_get_num_recorded_errors(glean, self.counter.meta(), error).unwrap_or(0)
@@ -234,13 +238,10 @@ impl DualLabeledCounterMetric {
 }
 
 impl TestGetValue for DualLabeledCounterMetric {
-    type Output = HashMap<String, HashMap<String, i32>>;
+    type Output = HashMap<String, HashMap<String, u32>>;
 
-    fn test_get_value(
-        &self,
-        ping_name: Option<String>,
-    ) -> Option<HashMap<String, HashMap<String, i32>>> {
-        let mut out: HashMap<String, HashMap<String, i32>> = HashMap::new();
+    fn test_get_value(&self, ping_name: Option<String>) -> Option<Self::Output> {
+        let mut out: HashMap<String, HashMap<String, u32>> = HashMap::new();
         let map = self.dual_label_map.lock().unwrap();
         for ((key, category), metric) in map.iter() {
             if let Some(value) = metric.test_get_value(ping_name.clone()) {

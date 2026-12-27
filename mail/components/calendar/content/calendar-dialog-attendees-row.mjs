@@ -2,8 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, you can obtain one at http://mozilla.org/MPL/2.0/. */
 
-import "./calendar-dialog-row.mjs"; // eslint-disable-line import-x/no-unassigned-import
-import "./calendar-dialog-attendee.mjs"; // eslint-disable-line import-x/no-unassigned-import
+import "./calendar-dialog-row.mjs";
+import "./calendar-dialog-attendee.mjs";
 
 // Number of attendees to render before yielding to the scheduler.
 const RENDER_CHUNK_SIZE = 50;
@@ -54,11 +54,7 @@ class CalendarDialogAttendeesRow extends HTMLElement {
       .getElementById("calendarDialogAttendeesRowTemplate")
       .content.cloneNode(true);
 
-    const style = document.createElement("link");
-    style.rel = "stylesheet";
-    style.href = "chrome://messenger/skin/calendar/calendarDialogAttendees.css";
-
-    this.append(style, template);
+    this.append(template);
 
     const row = this.querySelector("calendar-dialog-row");
 
@@ -145,11 +141,13 @@ class CalendarDialogAttendeesRow extends HTMLElement {
 
       for (const attendee of attendees) {
         signal.throwIfAborted();
-        const attendeeElement = document.createElement("li", {
-          is: "calendar-dialog-attendee",
-        });
-        attendeeElement.setAttendee(attendee);
-        fragment.appendChild(attendeeElement);
+        const item = document.createElement("li");
+        const attendeeElement = document.createElement(
+          "calendar-dialog-attendee"
+        );
+        attendeeElement.setCalendarAttendee(attendee);
+        item.appendChild(attendeeElement);
+        fragment.appendChild(item);
         fragmentLength++;
 
         if (globalThis.scheduler && fragmentLength >= RENDER_CHUNK_SIZE) {
@@ -225,7 +223,7 @@ class CalendarDialogAttendeesRow extends HTMLElement {
       },
     ]);
     this.#summary.textContent = new Intl.ListFormat(
-      Services.locale.appLocalesAsBCP47,
+      Services.locale.appLocales,
       {
         style: "narrow",
       }

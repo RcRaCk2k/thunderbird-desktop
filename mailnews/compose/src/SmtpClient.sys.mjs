@@ -61,33 +61,34 @@ export class SmtpClient {
    * @param {SmtpServer} server - The associated SmtpServer instance.
    */
   constructor(server) {
-    this.options = {
-      alwaysSTARTTLS: server.socketType == Ci.nsMsgSocketType.alwaysSTARTTLS,
-      requireTLS: server.socketType == Ci.nsMsgSocketType.SSL,
-    };
+    // Connection options, set by _updateServerSettings().
+    this.options = {};
 
-    this.socket = false; // Downstream TCP socket to the SMTP server, created with TCPSocket
+    this.socket = null; // Downstream TCP socket to the SMTP server, created with TCPSocket
     this.waitDrain = false; // Keeps track if the downstream socket is currently full and a drain event should be waited for or not
 
     // Private properties
 
     this._server = server;
+    /**
+     * Server settings used to open the current connection.
+     *
+     * @type {{hostname: string, port: number,
+     *   socketType: nsMsgSocketTypeValue, username: string,
+     *   authMethod: nsMsgAuthMethodValue}|null}
+     */
+    this._connectionSettings = null;
     this._authenticator = new SmtpAuthenticator(server);
     this._authenticating = false;
     // A list of auth methods detected from the EHLO response.
     this._supportedAuthMethods = [];
     // A list of auth methods that worth a try.
     this._possibleAuthMethods = [];
-    // Auth method set by user preference.
-    this._preferredAuthMethods =
-      {
-        [Ci.nsMsgAuthMethod.passwordCleartext]: ["PLAIN", "LOGIN"],
-        [Ci.nsMsgAuthMethod.passwordEncrypted]: ["CRAM-MD5"],
-        [Ci.nsMsgAuthMethod.GSSAPI]: ["GSSAPI"],
-        [Ci.nsMsgAuthMethod.NTLM]: ["NTLM"],
-        [Ci.nsMsgAuthMethod.OAuth2]: ["XOAUTH2"],
-        [Ci.nsMsgAuthMethod.secure]: ["CRAM-MD5", "XOAUTH2"],
-      }[server.authMethod] || [];
+    // Auth methods allowed by the user preference, set by
+    // _updateServerSettings().
+    this._preferredAuthMethods = [];
+    // The last auth method tried. Not set if no method was available.
+    this._currentAuthMethod = null;
     // The next auth method to try if the current failed.
     this._nextAuthMethod = null;
     // How far the OAuth2 recovery after failed logins has gone, see
@@ -97,7 +98,6 @@ export class SmtpClient {
     // A list of capabilities detected from the EHLO response.
     this._capabilities = [];
 
-    this._dataMode = false; // If true, accepts data from the upstream to be passed directly to the downstream socket. Used after the DATA command
     this._lastDataBytes = ""; // Keep track of the last bytes to see how the terminating dot should be placed
     this._envelope = null; // Envelope object for tracking who is sending mail to whom
     this._currentAction = null; // Stores the function that should be run after a response has been received from the server
@@ -126,9 +126,8 @@ export class SmtpClient {
     this._reuseConnection = true;
 
     // Event placeholders
-    this.onerror = () => {}; // Will be run when an error occurs. The `onclose` event will fire subsequently.
+    this.onerror = () => {}; // The server or transport reported a failure.
     this.ondrain = () => {}; // More data can be buffered in the socket.
-    this.onclose = () => {}; // The connection to the server has been closed
     this.onidle = () => {}; // The connection is established and idle, you can send mail now
     this.onready = () => {}; // Waiting for mail body, lists addresses that were not accepted as recipients
     this.ondone = () => {}; // The mail has been sent. Wait for `onidle` next. Indicates if the message was queued by the server.
@@ -151,24 +150,27 @@ export class SmtpClient {
     // are about to use.
     this._clearQuitCloseTimer();
 
-    const isSocketOpen = this.socket?.readyState == "open";
-    if (isSocketOpen && this._reuseConnection) {
+    const { socketType, username, authMethod } = this._server;
+    const hostname = this._server.hostname.toLowerCase();
+    const port =
+      this._server.port || (socketType == Ci.nsMsgSocketType.SSL ? 465 : 587);
+    const settings = { hostname, port, socketType, username, authMethod };
+    const previous = this._connectionSettings;
+    if (
+      this.socket?.readyState == "open" &&
+      this._reuseConnection &&
+      previous &&
+      Object.keys(settings).every(key => settings[key] === previous[key])
+    ) {
       this.logger.debug("Reusing a connection");
       this.onidle();
     } else {
-      // Socket is not open OR connection is not to be reused. If the connection
-      // is still open, probably because QUIT has not yet caused the connection
-      // to be closed, then immediately close the old connection before making
-      // the new connection.
-      if (isSocketOpen) {
-        // Close the connection and skip calling _free() in _onClose to prevent
-        // an immediate call to connect() if another message is awaiting being
-        // sent.
-        this.socket.onclose = this._onClose(false); // Don't call _free()
-        this.close(true);
-      }
-      const hostname = this._server.hostname.toLowerCase();
-      const port = this._server.port || (this.options.requireTLS ? 465 : 587);
+      // The old socket may still be open after QUIT or a settings change.
+      // Detach its handlers so late close or error events can't reach this
+      // client after it opens the new connection.
+      this._dropSocket();
+      this._connectionSettings = settings;
+      this._updateServerSettings();
       this.logger.debug(`Connecting to smtp://${hostname}:${port}`);
       this._secureTransport = this.options.requireTLS;
       this.socket = new TCPSocket(hostname, port, {
@@ -189,6 +191,26 @@ export class SmtpClient {
     }
     this._freed = false;
     this._oAuthRecoveryStep = 0;
+  }
+
+  /**
+   * Sets the TLS options and preferred authentication methods for the new
+   * connection.
+   */
+  _updateServerSettings() {
+    const { socketType, authMethod } = this._connectionSettings;
+    this.options.alwaysSTARTTLS =
+      socketType == Ci.nsMsgSocketType.alwaysSTARTTLS;
+    this.options.requireTLS = socketType == Ci.nsMsgSocketType.SSL;
+    this._preferredAuthMethods =
+      {
+        [Ci.nsMsgAuthMethod.passwordCleartext]: ["PLAIN", "LOGIN"],
+        [Ci.nsMsgAuthMethod.passwordEncrypted]: ["CRAM-MD5"],
+        [Ci.nsMsgAuthMethod.GSSAPI]: ["GSSAPI"],
+        [Ci.nsMsgAuthMethod.NTLM]: ["NTLM"],
+        [Ci.nsMsgAuthMethod.OAuth2]: ["XOAUTH2"],
+        [Ci.nsMsgAuthMethod.secure]: ["CRAM-MD5", "XOAUTH2"],
+      }[authMethod] || [];
   }
 
   /**
@@ -222,6 +244,10 @@ export class SmtpClient {
    *   unsent data.
    */
   close(immediately) {
+    // This close is deliberate (e.g. cancellation or an SMTP rejection).
+    // The ensuing socket close should only release the connection.
+    this._currentAction = null;
+    this._authenticating = false;
     if (this.socket && this.socket.readyState === "open") {
       if (immediately) {
         this.logger.debug(
@@ -232,9 +258,50 @@ export class SmtpClient {
         this.logger.debug(`Closing connection to ${this._server.hostname}...`);
         this.socket.close();
       }
+    } else if (this.socket?.readyState === "connecting") {
+      // Stop the connection attempt. The socket doesn't reliably report its
+      // close in this state, so drop it and free the client now. A later send
+      // then connects anew. Before bug 2097852, the socket could also still
+      // switch to "open" afterwards.
+      this._dropSocket();
+      this._free();
     } else {
       this.logger.debug(`Connection to ${this._server.hostname} closed`);
       this._free();
+    }
+  }
+
+  /**
+   * Removes the event handlers from `this.socket` and sets `this.socket` to
+   * `null`, then closes the old socket unless it is already closed. Later
+   * events from the old socket can't call `_free()` or `onerror`.
+   *
+   * @param {object} [options]
+   * @param {boolean} [options.graceful=false] - Send unsent data, such as a
+   *   just queued QUIT, before closing. Otherwise close immediately.
+   */
+  _dropSocket({ graceful = false } = {}) {
+    const socket = this.socket;
+    if (!socket) {
+      return;
+    }
+    this.socket = null;
+    socket.onopen = null;
+    socket.ondata = null;
+    socket.ondrain = null;
+    socket.onerror = null;
+    socket.onclose = null;
+    if (socket.readyState == "closed") {
+      return;
+    }
+    if (graceful) {
+      this.logger.debug(`Closing connection to ${this._server.hostname}...`);
+      socket.close();
+    } else {
+      this.logger.debug(
+        `Closing connection to ${this._server.hostname} immediately!`
+      );
+      socket.closeImmediately();
     }
   }
 
@@ -372,7 +439,7 @@ export class SmtpClient {
    */
   send(chunk) {
     // works only in data mode
-    if (!this._dataMode) {
+    if (this._currentAction != this._actionBody) {
       // this line should never be reached but if it does,
       // act like everything's normal.
       return true;
@@ -392,7 +459,7 @@ export class SmtpClient {
    */
   end(chunk) {
     // works only in data mode
-    if (!this._dataMode) {
+    if (this._currentAction != this._actionBody) {
       // this line should never be reached but if it does,
       // act like everything's normal.
       return true;
@@ -418,9 +485,6 @@ export class SmtpClient {
         new Uint8Array([0x0d, 0x0a, 0x2e, 0x0d, 0x0a]).buffer
       ); // \r\n.\r\n
     }
-
-    // End data mode.
-    this._dataMode = false;
 
     return this.waitDrain;
   }
@@ -535,11 +599,24 @@ export class SmtpClient {
     // "S: " to denote that this is data from the Server.
     this.logger.debug(`S: ${stringPayload}`);
 
-    // Prevent blocking the main thread, otherwise onclose/onerror may not be
-    // called in time. test_smtpPasswordFailure3 is such a case, the server
-    // rejects AUTH PLAIN then closes the connection, the client then sends AUTH
-    // LOGIN. This line guarantees onclose is called before sending AUTH LOGIN.
-    await new Promise(resolve => setTimeout(resolve));
+    // During setup, give the transport a turn for TLS and authentication
+    // events (e.g. a server closing after rejecting AUTH). Once delivering,
+    // process server replies before a close can interrupt the request.
+    if (
+      ![
+        this._actionMAIL,
+        this._actionRCPT,
+        this._actionDATA,
+        this._actionBody,
+        this._actionStream,
+      ].includes(this._currentAction)
+    ) {
+      await new Promise(resolve => setTimeout(resolve));
+    }
+    // The connection may have been replaced while a setup reply was deferred.
+    if (evt.target != this.socket) {
+      return;
+    }
     if (receivedInPlaintext && this._secureTransport) {
       // Data received before the STARTTLS upgrade could have been injected.
       this.logger.warn("Discarding data received before the TLS handshake");
@@ -563,17 +640,26 @@ export class SmtpClient {
    */
   _onError = async event => {
     this.logger.error(`${event.name}: a ${event.message} error occurred`);
-    if (this._freed) {
-      // Ignore socket errors if already freed.
+    const ownsSocket = () => event.target == this.socket && !this._freed;
+    if (!ownsSocket()) {
+      // Ignore socket errors from an obsolete connection.
       return;
     }
 
+    // The error handler reports the specific failure and releases the client.
+    // A subsequent close must not complete the same request first.
+    this.socket.onclose = null;
+    const errorMessage = this._deliveryUnconfirmedMessage;
     let nsError = Cr.NS_ERROR_FAILURE;
     let secInfo = null;
     if (TCPSocketErrorEvent.isInstance(event)) {
       nsError = event.errorCode;
       secInfo =
         await event.target.transport?.tlsSocketControl?.asyncGetSecurityInfo();
+      // Cancellation can release this client while security info is pending.
+      if (!ownsSocket()) {
+        return;
+      }
       if (secInfo) {
         this.logger.error(`SecurityError info: ${secInfo.errorCodeString}`);
         if (secInfo.handshakeCertificates.length) {
@@ -588,8 +674,10 @@ export class SmtpClient {
 
     // Use nsresult to integrate with other parts of sending process, e.g.
     // MessageSend.sys.mjs will show an error message depending on the nsresult.
-    await this.onerror(nsError, "", secInfo);
-    this._free(true); // true => call quit() before freeing.
+    await this.onerror(nsError, errorMessage, secInfo);
+    if (ownsSocket()) {
+      this._free(true);
+    }
   };
 
   /**
@@ -614,7 +702,8 @@ export class SmtpClient {
           this.logger.debug("Retry send on new connection.");
           this.quit();
           this.isRetry = true; // flag that we will retry on new connection
-          this.close(true);
+          // Let the old socket send the QUIT before it closes.
+          this._dropSocket({ graceful: true });
           this.connect();
           return; // return without reporting the error yet
         }
@@ -636,16 +725,26 @@ export class SmtpClient {
   }
 
   /**
-   * Callback from network signaling that the socket is now closed
-   *
-   * @param {boolean} [doFree = true] - Don't call _free when false.
+   * @returns {string} A warning if the connection was lost while waiting for
+   *   final acceptance. The server may already have queued the message.
    */
-  _onClose = (doFree = true) => {
+  get _deliveryUnconfirmedMessage() {
+    return this._currentAction == this._actionStream
+      ? lazy.l10n.formatValueSync("smtp-delivery-unconfirmed")
+      : "";
+  }
+
+  /**
+   * Callback from network signaling that the socket is now closed
+   */
+  _onClose = () => {
     this.logger.debug("Socket closed.");
     this._clearQuitCloseTimer();
-    if (doFree) {
-      this._free();
+    if (!this._freed && !this._authenticating && this._currentAction) {
+      // A clean EOF is still a delivery failure while awaiting a reply.
+      this.onerror(Cr.NS_ERROR_NET_INTERRUPT, this._deliveryUnconfirmedMessage);
     }
+    this._free();
     if (this._authenticating) {
       // In some cases, socket is closed for invalid username/password.
       this._onAuthFailed({ data: "Socket closed." });
@@ -743,10 +842,10 @@ export class SmtpClient {
    *   so that debugging auth problems is easier.
    */
   _sendCommand(str, suppressLogging = false) {
-    if (this.socket.readyState !== "open") {
+    if (this.socket?.readyState !== "open") {
       if (str != "QUIT") {
         this.logger.warn(
-          `Failed to send "${str}" because socket state is ${this.socket.readyState}`
+          `Failed to send "${str}" because socket state is ${this.socket?.readyState}`
         );
       }
       return;
@@ -758,6 +857,9 @@ export class SmtpClient {
       this.close();
       return;
     }
+    if (this._refuseBeforeTLS(str)) {
+      return;
+    }
 
     // "C: " is used to denote that this is data from the Client.
     if (suppressLogging && AppConstants.MOZ_UPDATE_CHANNEL != "default") {
@@ -767,10 +869,48 @@ export class SmtpClient {
     } else {
       this.logger.debug(`C: ${str}`);
     }
-    this.waitDrain = this._send(new TextEncoder().encode(str + "\r\n").buffer);
+    this.waitDrain = this._send(
+      new TextEncoder().encode(str + "\r\n").buffer,
+      str
+    );
   }
 
-  _send(buffer) {
+  /**
+   * If STARTTLS is required, only the commands to negotiate it, and QUIT, may
+   * be sent before the connection is secure. Anything else closes the
+   * connection, reporting an error the first time.
+   *
+   * @param {string} [command] - The command to send, if it is one.
+   * @returns {boolean} If true, the data must not be sent.
+   */
+  _refuseBeforeTLS(command) {
+    const verb = command?.split(" ")[0];
+    if (
+      !this.options.alwaysSTARTTLS ||
+      this.socket.ssl ||
+      ["EHLO", "LHLO", "STARTTLS", "QUIT"].includes(verb)
+    ) {
+      return false;
+    }
+    if (this.socket.readyState == "open") {
+      this.logger.error("Refusing to send data before the TLS upgrade");
+      this.onerror(Cr.NS_ERROR_FAILURE);
+      this.close(true);
+    }
+    return true;
+  }
+
+  /**
+   * Sends data to the socket, unless refused by `_refuseBeforeTLS`.
+   *
+   * @param {ArrayBuffer} buffer - The data to send.
+   * @param {string} [command] - The command in `buffer`, if it is one.
+   * @returns {boolean} If true, it is safe to send more data.
+   */
+  _send(buffer, command) {
+    if (this._refuseBeforeTLS(command)) {
+      return false;
+    }
     return this.socket.send(buffer);
   }
 
@@ -790,14 +930,13 @@ export class SmtpClient {
       return;
     }
 
-    if (!this._nextAuthMethod) {
+    this._currentAuthMethod = this._nextAuthMethod;
+    if (!this._currentAuthMethod) {
       this._onAuthFailed({ data: "No available auth method." });
       return;
     }
 
     this._authenticating = true;
-
-    this._currentAuthMethod = this._nextAuthMethod;
     this._nextAuthMethod =
       this._possibleAuthMethods[
         this._possibleAuthMethods.indexOf(this._currentAuthMethod) + 1
@@ -847,14 +986,25 @@ export class SmtpClient {
       case "XOAUTH2": {
         // See https://developers.google.com/gmail/xoauth2_protocol#smtp_protocol_exchange
         this.logger.debug("Authentication via AUTH XOAUTH2");
+        // The connection can be closed or replaced while the token is fetched.
+        // A new connection may not have done STARTTLS yet.
+        const socket = this.socket;
+        const isStale = () => this.socket != socket || this._freed;
         let oauthToken;
         try {
           oauthToken = await this._authenticator.getOAuthToken();
         } catch (e) {
           this.logger.error("Getting OAuth2 token FAILED!", e);
+          if (isStale()) {
+            return;
+          }
           this._authenticating = false;
           this._oAuthRecoveryStep = 0;
           this._onNsError("smtp-auth-oauth2-failure-no-response");
+          return;
+        }
+        if (isStale()) {
+          this.logger.debug("Connection lost while getting the OAuth2 token");
           return;
         }
         const authCommand = "AUTH XOAUTH2 " + oauthToken;
@@ -1197,20 +1347,30 @@ export class SmtpClient {
    * Returns the saved/cached server password, or show a password dialog. If the
    * user cancels the dialog, abort sending.
    *
-   * @returns {?string} The server password, or null if the user cancelled.
+   * @returns {?string} The server password, or null if the user cancelled or
+   *   the connection was lost.
    */
   _getPassword() {
+    // Getting the password can spin the event loop. The connection can be
+    // closed or replaced meanwhile, and a new connection may not have done
+    // STARTTLS yet.
+    const socket = this.socket;
+    let password;
     try {
-      return this._authenticator.getPassword();
+      password = this._authenticator.getPassword();
     } catch (e) {
       if (e.result == Cr.NS_ERROR_ABORT) {
         this.quit();
         this.onerror(e.result);
-      } else {
-        throw e;
+        return null;
       }
+      throw e;
     }
-    return null;
+    if (this.socket != socket || this._freed) {
+      this.logger.debug("Connection lost while getting the password");
+      return null;
+    }
+    return password;
   }
 
   /**
@@ -1495,9 +1655,18 @@ export class SmtpClient {
       return;
     }
 
-    this._dataMode = true;
-    this._currentAction = this._actionIdle;
+    this._currentAction = this._actionBody;
     this.onready(this._envelope.rcptFailed);
+  }
+
+  /**
+   * Any reply before the end of the upload interrupts DATA. Preserve the
+   * server's explanation, including a 421 followed immediately by EOF.
+   *
+   * @param {object} command - Parsed SMTP reply.
+   */
+  _actionBody(command) {
+    this._onNsError("smtp-error-sending-message", command.data);
   }
 
   /**

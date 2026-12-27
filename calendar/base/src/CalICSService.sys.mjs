@@ -7,7 +7,7 @@ import ICAL from "resource:///modules/calendar/Ical.sys.mjs";
 const lazy = {};
 ChromeUtils.defineLazyGetter(lazy, "log", () => {
   return console.createInstance({
-    prefix: "calendar",
+    logModule: "calendar",
     maxLogLevel: "Warn",
     maxLogLevelPref: "calendar.loglevel",
   });
@@ -17,7 +17,29 @@ ChromeUtils.defineESModuleGetters(lazy, {
   CalDateTime: "resource:///modules/CalDateTime.sys.mjs",
   CalDuration: "resource:///modules/CalDuration.sys.mjs",
   CalTimezone: "resource:///modules/CalTimezone.sys.mjs",
+  CalTimezoneService: "resource:///modules/CalTimezoneService.sys.mjs",
 });
+
+/**
+ * Make dates in the component use our own definition for any TZID we know,
+ * instead of an embedded VTIMEZONE with the same TZID, which may be wrong.
+ *
+ * @param {ICAL.Component} comp - The freshly parsed root component.
+ * @returns {ICAL.Component} The same component.
+ */
+function preferOwnTimezones(comp) {
+  if (!comp._timezoneCache) {
+    return comp;
+  }
+  for (const vtimezone of comp.getAllSubcomponents("vtimezone")) {
+    const tzid = vtimezone.getFirstPropertyValue("tzid");
+    const ownTz = tzid && lazy.CalTimezoneService.getTimezone(tzid);
+    if (ownTz) {
+      comp._timezoneCache.set(tzid, ownTz.wrappedJSObject.innerObject);
+    }
+  }
+  return comp;
+}
 
 /** @implements {calIIcalProperty} */
 export class CalIcalProperty {
@@ -113,13 +135,13 @@ export class CalIcalProperty {
       val.zone != ICAL.Timezone.utcTimezone &&
       val.zone != ICAL.Timezone.localTimezone
     ) {
-      this.innerObject.setParameter("TZID", val.zone.tzid);
+      this.innerObject.setParameter("tzid", val.zone.tzid);
       if (this.parent) {
         const tzref = new lazy.CalTimezone(val.zone);
         this.parent.addTimezoneReference(tzref);
       }
     } else {
-      this.innerObject.removeParameter("TZID");
+      this.innerObject.removeParameter("tzid");
     }
     this.innerObject.setValue(val);
   }
@@ -144,7 +166,13 @@ export class CalIcalProperty {
   }
   setParameter(name, value) {
     if (name != "VALUE") {
-      this.innerObject.setParameter(name.toLowerCase(), value);
+      const paramName = name.toLowerCase();
+
+      if (paramName == "feature" && typeof value == "string") {
+        value = value.split(",");
+      }
+
+      this.innerObject.setParameter(paramName, value);
 
       return;
     }
@@ -257,7 +285,7 @@ export class calIcalComponent {
   constructor(innerObject) {
     this.innerObject = innerObject || new ICAL.Component();
     this.wrappedJSObject = this;
-    this.mReferencedZones = {};
+    this.mReferencedZones = new Map();
   }
 
   clone() {
@@ -401,10 +429,10 @@ export class calIcalComponent {
       val.zone != ICAL.Timezone.utcTimezone &&
       val.zone != ICAL.Timezone.localTimezone
     ) {
-      prop.setParameter("TZID", val.zone.tzid);
+      prop.setParameter("tzid", val.zone.tzid);
       this.addTimezoneReference(new lazy.CalTimezone(val.zone));
     } else {
-      prop.removeParameter("TZID");
+      prop.removeParameter("tzid");
     }
   }
 
@@ -560,19 +588,19 @@ export class calIcalComponent {
 
   addTimezoneReference(timezone) {
     if (timezone) {
-      if (!(timezone.tzid in this.mReferencedZones) && this.componentType == "VCALENDAR") {
+      if (!this.mReferencedZones.has(timezone.tzid) && this.componentType == "VCALENDAR") {
         const comp = timezone.icalComponent;
         if (comp) {
           this.addSubcomponent(comp);
         }
       }
 
-      this.mReferencedZones[timezone.tzid] = timezone;
+      this.mReferencedZones.set(timezone.tzid, timezone);
     }
   }
 
   getReferencedTimezones() {
-    return Object.keys(this.mReferencedZones).map(timezone => this.mReferencedZones[timezone]);
+    return [...this.mReferencedZones.values()];
   }
 
   serializeToICSStream() {
@@ -596,7 +624,7 @@ export const CalICSService = new (class {
 
   parseICS(serialized) {
     const comp = ICAL.parse(serialized);
-    return new calIcalComponent(new ICAL.Component(comp));
+    return new calIcalComponent(preferOwnTimezones(new ICAL.Component(comp)));
   }
 
   parseICSAsync(serialized, listener) {
@@ -605,7 +633,7 @@ export const CalICSService = new (class {
       type: "module",
     });
     worker.onmessage = function (event) {
-      const icalComp = new calIcalComponent(new ICAL.Component(event.data));
+      const icalComp = new calIcalComponent(preferOwnTimezones(new ICAL.Component(event.data)));
       listener.onParsingComplete(Cr.OK, icalComp);
     };
     worker.onerror = function (event) {
@@ -620,7 +648,12 @@ export const CalICSService = new (class {
   }
 
   createIcalProperty(kind) {
-    return new CalIcalProperty(new ICAL.Property(kind.toLowerCase()));
+    const name = kind.toLowerCase();
+    const property = new CalIcalProperty(new ICAL.Property(name));
+    if (name == "conference") {
+      property.setParameter("VALUE", "URI");
+    }
+    return property;
   }
 
   /**

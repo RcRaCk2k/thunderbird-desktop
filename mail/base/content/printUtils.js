@@ -94,6 +94,41 @@ ChromeUtils.defineLazyGetter(this, "PrintUtils", () => {
     return b;
   };
 
+  // Thunderbird prints documents in the parent process, so the browsers created
+  // for the static clones of a silent print are not remote. This causes two
+  // problems, which do not show up in Firefox:
+  //
+  // 1. The static clone already provides the document of the browser. Without
+  //    the nodefaultsrc attribute, the frame loader starts a load of about:blank
+  //    anyway as soon as the browser is connected, which triggers an assertion
+  //    in debug builds (bug 1779727).
+  // 2. The static clone closes itself after printing. For a non-remote browser
+  //    the resulting DOMWindowClose event bubbles up to the browser, where the
+  //    handler registered by PrintPreview removes the browser synchronously.
+  //    BrowserElementParent still has to process the DOMWindowClose message
+  //    sent by BrowserElementChild and throws if the browser is already gone.
+  //    Remove the browser after the message has been handled.
+  scope.PrintUtils.createParentBrowserForStaticClone = function (
+    aBrowsingContext,
+    aOpenWindowInfo
+  ) {
+    const PrintPreview = customElements.get("print-preview");
+    const printPreview = new PrintPreview({
+      sourceBrowsingContext: aBrowsingContext,
+      openWindowInfo: aOpenWindowInfo,
+    });
+    const browser = printPreview.createPreviewBrowser("source");
+    browser.setAttribute("nodefaultsrc", "nodefaultsrc");
+    if (!browser.hasAttribute("remote")) {
+      browser.remove = function () {
+        delete this.remove;
+        setTimeout(() => this.remove());
+      };
+    }
+    document.documentElement.append(browser);
+    return browser;
+  };
+
   scope.PrintUtils.__defineGetter__("printBrowser", () =>
     document.getElementById("hiddenPrintContent")
   );

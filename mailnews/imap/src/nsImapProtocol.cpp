@@ -4,6 +4,9 @@
 
 #include "nsImapProtocol.h"
 
+#include "mozilla/DataMutex.h"
+#include "mozilla/TimeStamp.h"
+
 #include "msgCore.h"  // for pre-compiled headers
 #include "nsMsgDBFolder.h"
 #include "nsMsgUtils.h"
@@ -252,10 +255,10 @@ NS_IMETHODIMP nsMsgImapLineDownloadCache::ResetCache() {
 
 bool nsMsgImapLineDownloadCache::CacheEmpty() { return m_bufferPos == 0; }
 
-NS_IMETHODIMP nsMsgImapLineDownloadCache::CacheLine(const char* line,
+NS_IMETHODIMP nsMsgImapLineDownloadCache::CacheLine(const nsACString& line,
                                                     ImapUid uid) {
   fLineInfo->uidOfMessage = uid;
-  return AppendString(line);
+  return AppendBuffer(line.BeginReading(), line.Length());
 }
 
 /* attribute ImapUid msgUid; */
@@ -301,12 +304,42 @@ NS_INTERFACE_MAP_BEGIN(nsImapProtocol)
   NS_INTERFACE_MAP_ENTRY(nsIMsgAsyncPromptListener)
 NS_INTERFACE_MAP_END
 
-static int32_t gTooFastTime = 2;
-static int32_t gIdealTime = 4;
-static int32_t gChunkAddSize = 16384;
-static int32_t gChunkSize = 250000;
-MOZ_RUNINIT static int32_t gChunkThreshold = gChunkSize + gChunkSize / 2;
-static bool gChunkSizeDirty = false;
+// Chunking is used for individual message downloads, e.g. when
+// displaying a message that hasn't been downloaded for offline use yet.
+// Background synchronisation and bulk downloads bypass chunking.
+//
+// We aim for 3-4 seconds of download time per chunk as a good balance
+// between the number of IMAP protocol-level round trips and the time
+// it takes to interrupt a download.
+//
+// We start with 512 KiB chunks and grow or shrink them depending on
+// the observed download time of the previous non-final chunk. We grow
+// them by a factor of 1.5 to 4 or cut them to 1/2 to 1/4 of their
+// previous size. The range for chunk sizes is from 64 KiB to 16 MiB.
+//
+// Some examples without packet loss. Duration is for chunk 4 onwards,
+// assuming constant throughput and one round trip per chunk.
+//
+// Speed      | RTT    | Chunk 1 | Chunk 2  | Chunk 3  | Chunk 4+ | Duration
+// -----------+--------+---------+----------+----------+----------+---------
+//   5 Mbit/s |  50 ms | 512 KiB | 1.13 MiB | 2.25 MiB | 2.25 MiB |  3.82 s
+//   5 Mbit/s | 500 ms | 512 KiB |    1 MiB |  1.5 MiB |  1.5 MiB |  3.02 s
+//  20 Mbit/s | 100 ms | 512 KiB |    2 MiB | 4.26 MiB | 8.52 MiB |  3.67 s
+// 100 Mbit/s | 100 ms | 512 KiB |    2 MiB |    8 MiB |   16 MiB |  1.44 s
+//   1 Gbit/s |   0 ms | 512 KiB |    2 MiB |    8 MiB |   16 MiB |  0.13 s
+//
+// On low-latency connections, the additional round trips have negligible
+// impact. At 1 Gbit/s and 1 ms RTT, downloading a 15 MiB message in
+// four chunks adds just 3 ms of network latency.
+//
+// We still aim for backwards compatibility down to dial-up speeds.
+static constexpr int32_t kInitialChunkSize = 512 * 1024;
+static constexpr int32_t kMinChunkSize = 64 * 1024;
+static constexpr int32_t kMaxChunkSize = 16 * 1024 * 1024;
+static constexpr double kTooFastTimeSecs = 2.0;
+static constexpr double kIdealTimeSecs = 4.0;
+static constexpr double kUnchunkedBackoffTimeSecs = 10.0;
+static constexpr double kInitialChunkBackoffTimeSecs = 3 * kTooFastTimeSecs;
 static bool gFetchByChunks = true;
 static bool gInitialized = false;
 static bool gHideUnusedNamespaces = true;
@@ -345,14 +378,6 @@ static char gAppVersion[kAppBufSize];
 nsresult nsImapProtocol::GlobalInitialization() {
   gInitialized = true;
 
-  Preferences::GetInt("mail.imap.chunk_fast",
-                      &gTooFastTime);  // secs we read too little too fast
-  Preferences::GetInt("mail.imap.chunk_ideal",
-                      &gIdealTime);  // secs we read enough in good time
-  Preferences::GetInt("mail.imap.chunk_add",
-                      &gChunkAddSize);  // buffer size to add when wasting time
-  Preferences::GetInt("mail.imap.chunk_size", &gChunkSize);
-  Preferences::GetInt("mail.imap.min_chunk_size_threshold", &gChunkThreshold);
   Preferences::GetBool("mail.imap.hide_other_users", &gHideOtherUsersFromList);
   Preferences::GetBool("mail.imap.hide_unused_namespaces",
                        &gHideUnusedNamespaces);
@@ -511,9 +536,7 @@ class nsImapProtocolMainLoopRunnable final : public mozilla::Runnable {
 
 nsImapProtocol::nsImapProtocol()
     : m_urlReadyToRunMonitor("imapUrlReadyToRun"),
-      m_pseudoInterruptMonitor("imapPseudoInterrupt"),
       m_dataMemberMonitor("imapDataMember"),
-      m_threadDeathMonitor("imapThreadDeath"),
       m_waitForBodyIdsMonitor("imapWaitForBodyIds"),
       m_fetchBodyListMonitor("imapFetchBodyList"),
       m_passwordReadyMonitor("imapPasswordReady"),
@@ -540,7 +563,9 @@ nsImapProtocol::nsImapProtocol()
   // read in the accept languages preference
   if (!gInitialized) GlobalInitialization();
 
-  intl::LocaleService::GetInstance()->GetAcceptLanguages(mAcceptLanguages);
+  nsTArray<nsCString> acceptLanguages;
+  intl::LocaleService::GetInstance()->GetAcceptLanguages(acceptLanguages);
+  mAcceptLanguages = acceptLanguages[0];
 
   nsCString customDBHeaders;
   Preferences::GetCString("mailnews.customDBHeaders", customDBHeaders);
@@ -583,19 +608,13 @@ nsImapProtocol::nsImapProtocol()
   m_pseudoInterrupted = false;
   m_nextUrlReadyToRun = false;
   m_idleResponseReadyToHandle = false;
-  m_trackingTime = false;
   m_curFetchSize = 0;
-  m_startTime = 0;
-  m_endTime = 0;
   m_lastActiveTime = 0;
   m_lastProgressTime = 0;
   ResetProgressInfo();
 
-  m_tooFastTime = 0;
-  m_idealTime = 0;
-  m_chunkAddSize = 0;
-  m_chunkStartSize = 0;
-  m_fetchByChunks = true;
+  m_adaptChunkSize = true;
+  m_fetchByChunks = gFetchByChunks;
   m_sendID = true;
   m_chunkSize = 0;
   m_chunkThreshold = 0;
@@ -637,8 +656,18 @@ nsImapProtocol::nsImapProtocol()
 
   mFolderLastModSeq = 0;
 
-  Configure(gTooFastTime, gIdealTime, gChunkAddSize, gChunkSize,
-            gChunkThreshold, gFetchByChunks);
+  // We allow tests to hard-code a fixed chunk size independently of
+  // latency and throughput.
+  int32_t testingChunkSize =
+      Preferences::GetInt("mail.imap.testing.chunk_size", 0);
+  if (testingChunkSize > 0) {
+    m_adaptChunkSize = false;
+    m_chunkSize = testingChunkSize;
+  } else {
+    m_adaptChunkSize = true;
+    m_chunkSize = kInitialChunkSize;
+  }
+  m_chunkThreshold = m_chunkSize + (m_chunkSize / 2);
   m_forceSelect = false;
   m_capabilityResponseOccurred = true;
 
@@ -651,19 +680,6 @@ nsImapProtocol::nsImapProtocol()
   m_notifySearchHit = false;
   m_preferPlainText = false;
   m_uidValidity = 0;
-}
-
-nsresult nsImapProtocol::Configure(int32_t TooFastTime, int32_t IdealTime,
-                                   int32_t ChunkAddSize, int32_t ChunkSize,
-                                   int32_t ChunkThreshold, bool FetchByChunks) {
-  m_tooFastTime = TooFastTime;    // secs we read too little too fast
-  m_idealTime = IdealTime;        // secs we read enough in good time
-  m_chunkAddSize = ChunkAddSize;  // buffer size to add when wasting time
-  m_chunkStartSize = m_chunkSize = ChunkSize;
-  m_chunkThreshold = ChunkThreshold;
-  m_fetchByChunks = FetchByChunks;
-
-  return NS_OK;
 }
 
 NS_IMETHODIMP
@@ -912,6 +928,12 @@ nsresult nsImapProtocol::SetupWithUrl(nsIURI* aURL, nsISupports* aConsumer) {
     imapServer->GetSendID(&m_sendID);
 
     m_canonicalTrashFolderPath.Truncate();
+    // The pref only holds a path when the user picked a trash folder. Without
+    // one, the folder the server reports as \Trash special-use is used, see
+    // MailboxDiscoveryFinished().
+    nsAutoCString pickedTrashFolderPath;
+    server->GetStringValue(PREF_TRASH_FOLDER_PATH, pickedTrashFolderPath);
+    m_trashFolderPicked = !pickedTrashFolderPath.IsEmpty();
     nsAutoCString trashFolderPath;
     if (NS_SUCCEEDED(imapServer->GetTrashFolderName(trashFolderPath))) {
       m_trashFolderPathUtf8 = trashFolderPath;
@@ -1212,13 +1234,6 @@ NS_IMETHODIMP nsImapProtocol::CloseStreams() {
     me_server = nullptr;
   }
   m_server = nullptr;
-  // take this opportunity of being on the UI thread to
-  // persist chunk prefs if they've changed
-  if (gChunkSizeDirty) {
-    Preferences::SetInt("mail.imap.chunk_size", gChunkSize);
-    Preferences::SetInt("mail.imap.min_chunk_size_threshold", gChunkThreshold);
-    gChunkSizeDirty = false;
-  }
   return NS_OK;
 }
 
@@ -1268,11 +1283,8 @@ nsImapProtocol::TellThreadToDie(bool aIsSafeToClose) {
     m_server = nullptr;
     me_server = nullptr;
   }
-  {
-    ReentrantMonitorAutoEnter deathMon(m_threadDeathMonitor);
-    m_safeToCloseConnection = aIsSafeToClose;
-    m_threadShouldDie = true;
-  }
+  m_safeToCloseConnection = aIsSafeToClose;
+  m_threadShouldDie = true;
   if (m_transport) {
     m_transport->Close(NS_ERROR_ABORT);
   }
@@ -1407,10 +1419,7 @@ void nsImapProtocol::TellThreadToDie() {
   }
   Log("TellThreadToDie", nullptr, "close socket connection");
 
-  {
-    ReentrantMonitorAutoEnter mon(m_threadDeathMonitor);
-    m_threadShouldDie = true;
-  }
+  m_threadShouldDie = true;
   ReentrantMonitorAutoEnter urlReadyMon(m_urlReadyToRunMonitor);
   urlReadyMon.NotifyAll();
 }
@@ -1521,11 +1530,8 @@ void nsImapProtocol::ImapThreadMainLoop() {
 
     // wait for a URL or idle response to process...
     while (!DeathSignalReceived()) {
-      {
-        ReentrantMonitorAutoEnter mon(m_threadDeathMonitor);
-        if (m_threadShouldDie) {
-          break;
-        }
+      if (m_threadShouldDie) {
+        break;
       }
       {
         ReentrantMonitorAutoEnter mon(m_urlReadyToRunMonitor);
@@ -3208,12 +3214,22 @@ void nsImapProtocol::ProcessSelectedStateURL() {
             bool trashFolderExists = false;
             m_hostSessionList->GetOnlineTrashFolderExistsForHost(
                 GetImapServerKey(), trashFolderExists);
-            if (trashFolderExists && !m_trashFolderPath.IsEmpty()) {
+            // The name of the folder in use as trash, which is the folder the
+            // server reports as \Trash unless one was picked. Until folder
+            // discovery has run it is only the configured path, which is the
+            // best guess available and what earlier versions always used.
+            nsAutoCString onlineTrashName;
+            m_hostSessionList->GetOnlineTrashFolderNameForHost(
+                GetImapServerKey(), onlineTrashName);
+            if (onlineTrashName.IsEmpty()) {
+              onlineTrashName = m_trashFolderPath;
+            }
+            if (trashFolderExists && !onlineTrashName.IsEmpty()) {
               // Trash folder exists and have the trash folder path so do a
               // "copy" of the message set to Trash. (Note: Copy of gmail
               // messages to Trash actually expunges the messages from source
               // folder so gmail copy to trash is effective move to trash.)
-              Copy(messageIdString.get(), m_trashFolderPath.get(), true);
+              Copy(messageIdString.get(), onlineTrashName.get(), true);
               if (GetServerStateParser().LastCommandSuccessful()) {
                 // Obtain new UIDs for the trash folder from COPYUID response
                 // code
@@ -3240,7 +3256,7 @@ void nsImapProtocol::ProcessSelectedStateURL() {
                   // just moved to trash. However, don't do a folder update to
                   // avoid showing a temporary message count change and unread
                   // message indication.
-                  SelectMailbox(m_trashFolderPath.get(), true);
+                  SelectMailbox(onlineTrashName.get(), true);
                   if (GetServerStateParser().LastCommandSuccessful()) {
                     // Now selected on Trash.
                     ProcessStoreFlags(trashIdString, true, kImapMsgDeletedFlag,
@@ -3527,34 +3543,52 @@ void nsImapProtocol::GetArbitraryHeadersToDownload(nsCString& aResult) {
   if (m_imapServerSink) m_imapServerSink->GetArbitraryHeaders(aResult);
 }
 
-void nsImapProtocol::AdjustChunkSize() {
-  int32_t deltaInSeconds;
+// A user might use one IMAP server on their LAN and another halfway
+// across the world, so we cache the chunk size per hostname. This also
+// allows multiple accounts on the same server to share the chunk size.
+constinit static mozilla::StaticDataMutex<
+    nsTHashMap<nsCStringASCIICaseInsensitiveHashKey, int32_t>>
+    sHostChunkSizeCache("nsImapProtocol::sHostChunkSizeCache");
 
-  m_endTime = PR_Now();
-  PRTime2Seconds(m_endTime - m_startTime, &deltaInSeconds);
-  m_trackingTime = false;
-  if (deltaInSeconds < 0) return;  // bogus for some reason
-
-  if (deltaInSeconds <= m_tooFastTime && m_curFetchSize >= m_chunkSize) {
-    m_chunkSize += m_chunkAddSize;
-    m_chunkThreshold = m_chunkSize + (m_chunkSize / 2);
-    // we used to have a max for the chunk size - I don't think that's needed.
-  } else if (deltaInSeconds <= m_idealTime)
+void nsImapProtocol::AdjustChunkSize(int32_t aBytesFetched,
+                                     double aElapsedSecs) {
+  if (!m_adaptChunkSize || aElapsedSecs <= 0.0) {
     return;
-  else {
-    if (m_chunkSize > m_chunkStartSize)
-      m_chunkSize = m_chunkStartSize;
-    else if (m_chunkSize > (m_chunkAddSize * 2))
-      m_chunkSize -= m_chunkAddSize;
-    m_chunkThreshold = m_chunkSize + (m_chunkSize / 2);
   }
-  // remember these new values globally so new connections
-  // can take advantage of them.
-  if (gChunkSize != m_chunkSize) {
-    // will cause chunk size pref to be written in CloseStream.
-    gChunkSizeDirty = true;
-    gChunkSize = m_chunkSize;
-    gChunkThreshold = m_chunkThreshold;
+
+  int32_t newChunkSize = m_chunkSize;
+  double softTarget = kIdealTimeSecs * 0.75;
+  if (aElapsedSecs <= kTooFastTimeSecs && aBytesFetched >= m_chunkSize) {
+    double scale = std::clamp(kTooFastTimeSecs / aElapsedSecs, 2.0, 4.0);
+    int64_t grown = static_cast<int64_t>(m_chunkSize * scale);
+    newChunkSize =
+        static_cast<int32_t>(std::min<int64_t>(kMaxChunkSize, grown));
+  } else if (aElapsedSecs < softTarget && aBytesFetched >= m_chunkSize &&
+             m_chunkSize < kMaxChunkSize) {
+    // We only increase the chunk size by 50% when close to the target
+    // to prevent overshooting.
+    int64_t grown = static_cast<int64_t>(m_chunkSize * 1.5);
+    newChunkSize =
+        static_cast<int32_t>(std::min<int64_t>(kMaxChunkSize, grown));
+  } else if (aElapsedSecs > kIdealTimeSecs) {
+    double scale = std::clamp(kTooFastTimeSecs / aElapsedSecs, 0.25, 0.5);
+    int32_t shrunk = static_cast<int32_t>(m_chunkSize * scale);
+    newChunkSize = std::max(kMinChunkSize, shrunk);
+  } else {
+    return;
+  }
+
+  if (newChunkSize != m_chunkSize) {
+    m_chunkSize = newChunkSize;
+    m_chunkThreshold = m_chunkSize + (m_chunkSize / 2);
+    const nsCString& host = GetImapHostName();
+    if (!host.IsEmpty()) {
+      auto cache = sHostChunkSizeCache.Lock();
+      cache->InsertOrUpdate(host, m_chunkSize);
+    }
+    MOZ_LOG(IMAP, LogLevel::Debug,
+            ("AdjustChunkSize: bytes=%d elapsed=%.3fs -> chunk=%d threshold=%d",
+             aBytesFetched, aElapsedSecs, m_chunkSize, m_chunkThreshold));
   }
 }
 
@@ -3660,9 +3694,6 @@ void nsImapProtocol::FetchMessage(const nsCString& messageIds,
     case kEveryThingRFC822:
       m_flagChangeCount++;
       m_fetchingWholeMessage = true;
-      if (m_trackingTime) AdjustChunkSize();  // we started another segment
-      m_startTime = PR_Now();                 // save start of download time
-      m_trackingTime = true;
       MOZ_LOG(IMAP, LogLevel::Debug,
               ("FetchMessage everything: curFetchSize %u numBytes %u",
                m_curFetchSize, numBytes));
@@ -3890,6 +3921,14 @@ void nsImapProtocol::FetchTryChunking(const nsCString& messageIds,
           ("FetchTryChunking: curFetchSize %u", downloadSize));
   MOZ_ASSERT(!part, "fetching a part should no longer occur");
   m_curFetchSize = downloadSize;  // we'll change this if chunking.
+  if (m_adaptChunkSize) {
+    const nsCString& host = GetImapHostName();
+    if (!host.IsEmpty()) {
+      auto cache = sHostChunkSizeCache.Lock();
+      m_chunkSize = cache->MaybeGet(host).valueOr(kInitialChunkSize);
+      m_chunkThreshold = m_chunkSize + (m_chunkSize / 2);
+    }
+  }
   if (m_fetchByChunks && tryChunking &&
       GetServerStateParser().ServerHasIMAP4Rev1Capability() &&
       (downloadSize > (uint32_t)m_chunkThreshold)) {
@@ -3900,13 +3939,22 @@ void nsImapProtocol::FetchTryChunking(const nsCString& messageIds,
            !GetServerStateParser().GetLastFetchChunkReceived() &&
            GetServerStateParser().ContinueParse()) {
       GetServerStateParser().ClearNumBytesFetched();
-      // This chunk is a fetch of m_chunkSize bytes. But m_chunkSize can be
-      // changed inside FetchMessage(). Save the original value of m_chunkSize
-      // to set the correct offset (startByte) for the next chunk.
-      int32_t bytesFetched = m_chunkSize;
-      FetchMessage(messageIds, whatToFetch, nullptr, startByte, bytesFetched,
+      int32_t bytesToFetch = m_chunkSize;
+      // Overshoot the final chunk by one byte to avoid another round trip.
+      // Receiving fewer bytes than requested indicates completion of the
+      // message download.
+      if (m_adaptChunkSize && downloadSize > startByte) {
+        uint32_t remaining = downloadSize - startByte;
+        if (remaining <= static_cast<uint32_t>(m_chunkThreshold) &&
+            remaining < static_cast<uint32_t>(INT32_MAX)) {
+          bytesToFetch = static_cast<int32_t>(remaining + 1);
+        }
+      }
+      mozilla::TimeStamp chunkStart = mozilla::TimeStamp::Now();
+      FetchMessage(messageIds, whatToFetch, nullptr, startByte, bytesToFetch,
                    part);
-      if (!GetServerStateParser().GetNumBytesFetched()) {
+      int32_t bytesFetched = GetServerStateParser().GetNumBytesFetched();
+      if (!bytesFetched) {
         // Fetch returned zero bytes chunk from server. This occurs if the
         // message was expunged during the fetch.
         MOZ_LOG(IMAP, LogLevel::Info,
@@ -3915,6 +3963,13 @@ void nsImapProtocol::FetchTryChunking(const nsCString& messageIds,
         break;
       }
       startByte += bytesFetched;
+      if (!GetServerStateParser().GetLastFetchChunkReceived() &&
+          GetServerStateParser().ContinueParse() && !DeathSignalReceived() &&
+          !GetPseudoInterrupted()) {
+        double elapsedSecs =
+            (mozilla::TimeStamp::Now() - chunkStart).ToSeconds();
+        AdjustChunkSize(bytesFetched, elapsedSecs);
+      }
     }
 
     // Only abort the stream if this is a normal message download
@@ -3930,7 +3985,42 @@ void nsImapProtocol::FetchTryChunking(const nsCString& messageIds,
     // small message, or (we're not chunking and not doing bodystructure),
     // or the server is not rev1.
     // Just fetch the whole thing.
+    mozilla::TimeStamp fetchStart = mozilla::TimeStamp::Now();
     FetchMessage(messageIds, whatToFetch, nullptr, 0, 0, part);
+    if (m_adaptChunkSize && m_fetchByChunks && tryChunking &&
+        m_chunkSize >= kInitialChunkSize &&
+        GetServerStateParser().ServerHasIMAP4Rev1Capability() &&
+        downloadSize >= static_cast<uint32_t>(kMinChunkSize) &&
+        GetServerStateParser().ContinueParse() && !DeathSignalReceived() &&
+        !GetPseudoInterrupted()) {
+      double elapsedSecs = (mozilla::TimeStamp::Now() - fetchStart).ToSeconds();
+      int32_t newChunkSize = m_chunkSize;
+      if (m_chunkSize > kInitialChunkSize &&
+          elapsedSecs > kUnchunkedBackoffTimeSecs) {
+        newChunkSize = kInitialChunkSize;
+      } else if (m_chunkSize == kInitialChunkSize &&
+                 downloadSize > static_cast<uint32_t>(m_chunkThreshold / 2) &&
+                 elapsedSecs > kInitialChunkBackoffTimeSecs) {
+        newChunkSize = kInitialChunkSize / 2;
+      }
+      if (newChunkSize != m_chunkSize) {
+        m_chunkSize = newChunkSize;
+        m_chunkThreshold = m_chunkSize + (m_chunkSize / 2);
+        const nsCString& host = GetImapHostName();
+        if (!host.IsEmpty()) {
+          auto cache = sHostChunkSizeCache.Lock();
+          if (m_chunkSize == kInitialChunkSize) {
+            cache->Remove(host);
+          } else {
+            cache->InsertOrUpdate(host, m_chunkSize);
+          }
+        }
+        MOZ_LOG(IMAP, LogLevel::Debug,
+                ("FetchTryChunking: unchunked fetch took %.3fs (%u bytes); "
+                 "chunk=%d threshold=%d",
+                 elapsedSecs, downloadSize, m_chunkSize, m_chunkThreshold));
+      }
+    }
   }
 }
 
@@ -3973,6 +4063,8 @@ void nsImapProtocol::PostLineDownLoadEvent(const char* line,
 }
 
 // Handle a line seen by the parser.
+// TryBulkDownloadLiteral bypasses this method for body lines that pass
+// through unchanged. Keep its checks in sync with any transformations here.
 // * The argument |lineCopy| must be nullptr or should contain the same string
 //   as |line|.  |lineCopy| will be modified.
 // * A line may be passed by parts, e.g., "part1 part2\r\n" may be passed as
@@ -4000,10 +4092,12 @@ void nsImapProtocol::HandleMessageDownLoadLine(const char* line,
 
     // normalize line endings to CRLF unless we are saving the message to disk
     bool canonicalLineEnding = true;
-    nsCOMPtr<nsIMsgMessageUrl> msgUrl = do_QueryInterface(m_runningUrl);
-
-    if (m_imapAction == nsIImapUrl::nsImapSaveMessageToDisk && msgUrl)
-      msgUrl->GetCanonicalLineEnding(&canonicalLineEnding);
+    if (m_imapAction == nsIImapUrl::nsImapSaveMessageToDisk) {
+      nsCOMPtr<nsIMsgMessageUrl> msgUrl = do_QueryInterface(m_runningUrl);
+      if (msgUrl) {
+        msgUrl->GetCanonicalLineEnding(&canonicalLineEnding);
+      }
+    }
 
     NS_ASSERTION(MSG_LINEBREAK_LEN == 1 || (MSG_LINEBREAK_LEN == 2 &&
                                             !PL_strcmp(CRLF, MSG_LINEBREAK)),
@@ -4108,7 +4202,8 @@ void nsImapProtocol::HandleMessageDownLoadLine(const char* line,
                            MESSAGE_RFC822);
     if (m_curHdrInfo) {
       if (NS_FAILED(m_curHdrInfo->CacheLine(
-              messageLine, GetServerStateParser().CurrentResponseUID())))
+              nsDependentCString(messageLine, lineLength),
+              GetServerStateParser().CurrentResponseUID())))
         NS_ERROR("CacheLine for a header failed");
     }
     PR_Free(localMessageLine);
@@ -4126,11 +4221,9 @@ void nsImapProtocol::HandleMessageDownLoadLine(const char* line,
     PostLineDownLoadEvent(messageLine,
                           GetServerStateParser().CurrentResponseUID());
   else {
-    NS_ASSERTION(
-        (PL_strlen(messageLine) + 1) <= m_downloadLineCache->SpaceAvailable(),
-        "Oops... line length greater than space available");
     if (NS_FAILED(m_downloadLineCache->CacheLine(
-            messageLine, GetServerStateParser().CurrentResponseUID())))
+            nsDependentCString(messageLine, lineLength),
+            GetServerStateParser().CurrentResponseUID())))
       NS_ERROR("CacheLine for message body failed");
   }
   PR_Free(localMessageLine);
@@ -4148,7 +4241,6 @@ void nsImapProtocol::FlushDownloadCache() {
 void nsImapProtocol::NormalMessageEndDownload() {
   Log("STREAM", "CLOSE", "Normal Message End Download Stream");
 
-  if (m_trackingTime) AdjustChunkSize();
   if (m_imapMailFolderSink && m_curHdrInfo &&
       GetServerStateParser().GetDownloadingHeaders()) {
     m_curHdrInfo->SetMsgSize(GetServerStateParser().SizeOfMostRecentMessage());
@@ -4210,7 +4302,6 @@ void nsImapProtocol::NormalMessageEndDownload() {
 void nsImapProtocol::AbortMessageDownLoad() {
   Log("STREAM", "CLOSE", "Abort Message  Download Stream");
 
-  if (m_trackingTime) AdjustChunkSize();
   FlushDownloadCache();
   if (GetServerStateParser().GetDownloadingHeaders()) {
     if (m_imapMailFolderSink)
@@ -4783,6 +4874,10 @@ uint32_t nsImapProtocol::CountMessagesInIdString(const char* idString) {
 // did in 4.5 - we need to think about this some. Some of it may just go away in
 // the new world order
 bool nsImapProtocol::DeathSignalReceived() {
+  if (!m_threadShouldDie) {
+    return false;
+  }
+
   // ignore mock channel status if we've been pseudo interrupted
   // ### need to make sure we clear pseudo interrupted status appropriately.
   if (!GetPseudoInterrupted()) {
@@ -4794,9 +4889,7 @@ bool nsImapProtocol::DeathSignalReceived() {
     }
   }
 
-  // Check the other way of cancelling.
-  ReentrantMonitorAutoEnter threadDeathMon(m_threadDeathMonitor);
-  return m_threadShouldDie;
+  return true;
 }
 
 NS_IMETHODIMP nsImapProtocol::ResetToAuthenticatedState() {
@@ -4813,14 +4906,10 @@ NS_IMETHODIMP nsImapProtocol::GetSelectedMailboxName(char** folderName) {
   return NS_OK;
 }
 
-bool nsImapProtocol::GetPseudoInterrupted() {
-  ReentrantMonitorAutoEnter pseudoInterruptMon(m_pseudoInterruptMonitor);
-  return m_pseudoInterrupted;
-}
+bool nsImapProtocol::GetPseudoInterrupted() { return m_pseudoInterrupted; }
 
 NS_IMETHODIMP
 nsImapProtocol::PseudoInterrupt(bool interrupt) {
-  ReentrantMonitorAutoEnter pseudoInterruptMon(m_pseudoInterruptMonitor);
   m_pseudoInterrupted = interrupt;
   if (interrupt) Log("CONTROL", NULL, "PSEUDO-Interrupted");
   return NS_OK;
@@ -4895,24 +4984,7 @@ char* nsImapProtocol::CreateNewLineFromSocket() {
   // will stay blocked.
   nsCOMPtr<nsIInputStream> kungFuGrip = m_inputStream;
 
-  if (m_mockChannel) {
-    nsImapMockChannel* imapChannel =
-        static_cast<nsImapMockChannel*>(m_mockChannel.get());
-
-    mozilla::MonitorAutoLock lock(imapChannel->mSuspendedMonitor);
-
-    bool suspended = imapChannel->mSuspended;
-    if (suspended)
-      MOZ_LOG(IMAP, LogLevel::Debug,
-              ("Waiting until [imapChannel=%p] is resumed.", imapChannel));
-    while (imapChannel->mSuspended) {
-      lock.Wait();
-    }
-    if (suspended)
-      MOZ_LOG(
-          IMAP, LogLevel::Debug,
-          ("Done waiting, [imapChannel=%p] has been resumed.", imapChannel));
-  }
+  WaitForChannelResume();
 
   do {
     newLine = m_inputStreamBuffer->ReadNextLine(m_inputStream, numBytesInLine,
@@ -4928,6 +5000,36 @@ char* nsImapProtocol::CreateNewLineFromSocket() {
 
   kungFuGrip = nullptr;
 
+  HandleSocketReadResult(rv);
+  Log("CreateNewLineFromSocket", nullptr, newLine);
+  SetConnectionStatus(newLine && numBytesInLine
+                          ? NS_OK
+                          : rv);  // set > 0 if string is not null or empty
+  return newLine;
+}
+
+void nsImapProtocol::WaitForChannelResume() {
+  if (m_mockChannel) {
+    nsImapMockChannel* imapChannel =
+        static_cast<nsImapMockChannel*>(m_mockChannel.get());
+
+    if (MOZ_UNLIKELY(imapChannel->mSuspended)) {
+      mozilla::MonitorAutoLock lock(imapChannel->mSuspendedMonitor);
+      if (imapChannel->mSuspended) {
+        MOZ_LOG(IMAP, LogLevel::Debug,
+                ("Waiting until [imapChannel=%p] is resumed.", imapChannel));
+        while (imapChannel->mSuspended) {
+          lock.Wait();
+        }
+        MOZ_LOG(
+            IMAP, LogLevel::Debug,
+            ("Done waiting, [imapChannel=%p] has been resumed.", imapChannel));
+      }
+    }
+  }
+}
+
+void nsImapProtocol::HandleSocketReadResult(nsresult rv) {
   if (NS_FAILED(rv)) {
     switch (rv) {
       case NS_ERROR_UNKNOWN_HOST:
@@ -5017,11 +5119,119 @@ char* nsImapProtocol::CreateNewLineFromSocket() {
     ClearFlag(IMAP_CONNECTION_IS_OPEN);
     TellThreadToDie();
   }
-  Log("CreateNewLineFromSocket", nullptr, newLine);
-  SetConnectionStatus(newLine && numBytesInLine
-                          ? NS_OK
-                          : rv);  // set > 0 if string is not null or empty
-  return newLine;
+}
+
+bool nsImapProtocol::TryBulkDownloadLiteral(int32_t aBytesRemaining,
+                                            int32_t aOrigin,
+                                            int32_t aTotalDownloadSize,
+                                            bool aSingleMessageFetch,
+                                            int32_t& aBytesConsumed) {
+  aBytesConsumed = 0;
+  if (aBytesRemaining <= 1 || !m_inputStreamBuffer || !m_downloadLineCache ||
+      m_imapAction == nsIImapUrl::nsImapSaveMessageToDisk) {
+    return true;
+  }
+  // Preserve full line-by-line IMAP wire logging when explicitly enabled.
+  if (MOZ_UNLIKELY(MOZ_LOG_TEST(IMAP, LogLevel::Info))) {
+    return true;
+  }
+  const char* xSenderInfo = GetServerStateParser().GetXSenderInfo();
+  if (xSenderInfo && *xSenderInfo && !m_fromHeaderSeen) {
+    return true;
+  }
+
+  nsCOMPtr<nsIInputStream> inputStream = m_inputStream;
+  const uint32_t maxLineLen = m_inputStreamBuffer->GetMaxLineLength();
+  const ImapUid uid = GetServerStateParser().CurrentResponseUID();
+
+  while (aBytesRemaining > 1 && !DeathSignalReceived()) {
+    WaitForChannelResume();
+
+    const char* data = nullptr;
+    uint32_t avail = 0;
+    nsresult rv =
+        m_inputStreamBuffer->PeekBufferedData(inputStream, data, avail);
+    HandleSocketReadResult(rv);
+    if (NS_FAILED(rv)) {
+      SetConnectionStatus(rv);
+      return false;
+    }
+    if (avail == 0) {
+      break;
+    }
+
+    // Leave at least 1 byte of the literal for the line-by-line parser so
+    // chunk boundaries and trailing response tokens stay on the standard path.
+    uint32_t maxSpan =
+        std::min<uint32_t>(avail, static_cast<uint32_t>(aBytesRemaining - 1));
+    const char* scanEnd = data + maxSpan;
+    const char* cleanEnd = data;
+    while (cleanEnd < scanEnd) {
+      const char* eol =
+          static_cast<const char*>(memchr(cleanEnd, '\n', scanEnd - cleanEnd));
+      if (!eol) {
+        break;
+      }
+      uint32_t lineLen = static_cast<uint32_t>((eol + 1) - cleanEnd);
+      if (lineLen < 2 || eol[-1] != '\r' || (lineLen >= 3 && eol[-2] == '\r')) {
+        break;
+      }
+      // Check only this line. Scanning the remaining buffer on each fallback
+      // would repeatedly search the same bytes in messages with bare LFs.
+      if ((maxLineLen && lineLen - 2 > maxLineLen) ||
+          memchr(cleanEnd, '\0', lineLen - 2)) {
+        break;
+      }
+      cleanEnd = eol + 1;
+    }
+
+    uint32_t cleanLen = static_cast<uint32_t>(cleanEnd - data);
+    if (cleanLen == 0) {
+      break;
+    }
+
+    if (!m_downloadLineCache->CacheEmpty() &&
+        (m_downloadLineCache->CurrentUID() != uid ||
+         m_downloadLineCache->SpaceAvailable() < cleanLen + 1)) {
+      FlushDownloadCache();
+    }
+
+    const char* writePtr = data;
+    uint32_t toWrite = cleanLen;
+    while (toWrite > 0) {
+      uint32_t space = m_downloadLineCache->SpaceAvailable();
+      if (space <= 1) {
+        FlushDownloadCache();
+        space = m_downloadLineCache->SpaceAvailable();
+      }
+      uint32_t piece = std::min(toWrite, space - 1);
+      if (NS_FAILED(m_downloadLineCache->CacheLine(
+              nsDependentCSubstring(writePtr, piece), uid))) {
+        NS_ERROR("CacheLine for message body failed");
+        break;
+      }
+      writePtr += piece;
+      toWrite -= piece;
+    }
+
+    uint32_t written = cleanLen - toWrite;
+    m_inputStreamBuffer->ConsumeBytes(written);
+    aBytesConsumed += static_cast<int32_t>(written);
+    aBytesRemaining -= static_cast<int32_t>(written);
+
+    if (aSingleMessageFetch && written > 0) {
+      ProgressEventFunctionUsingName("imapDownloadingMessage");
+      if (aTotalDownloadSize > 0) {
+        PercentProgressUpdateEvent(""_ns, aOrigin + aBytesConsumed,
+                                   aTotalDownloadSize);
+      }
+    }
+    if (toWrite > 0) {
+      break;
+    }
+  }
+
+  return true;
 }
 
 nsresult nsImapProtocol::GetConnectionStatus() { return m_connectionStatus; }
@@ -5085,6 +5295,15 @@ void nsImapProtocol::DiscoverMailboxSpec(nsImapMailboxSpec* adoptedBoxSpec) {
     adoptedBoxSpec->mBoxFlags |= hashValue;
   }
 
+  // Remember the mailbox the server reports as \Trash special-use, whatever
+  // it is named and whether or not it is subscribed. MailboxDiscoveryFinished()
+  // uses it if no trash folder turns up among the discovered mailboxes.
+  if ((adoptedBoxSpec->mBoxFlags & kImapXListTrash) &&
+      !adoptedBoxSpec->mAllocatedPathName.IsEmpty() &&
+      m_specialUseTrashPath.IsEmpty()) {
+    m_specialUseTrashPath = adoptedBoxSpec->mAllocatedPathName;
+  }
+
   switch (m_hierarchyNameState) {
     case kXListing:
       if (adoptedBoxSpec->mBoxFlags &
@@ -5129,6 +5348,9 @@ void nsImapProtocol::DiscoverMailboxSpec(nsImapMailboxSpec* adoptedBoxSpec) {
           nsPrefix)  // if no personal namespace, there can be no Trash folder
       {
         bool onlineTrashFolderExists = false;
+        if (adoptedBoxSpec->mBoxFlags & kImapXListTrash) {
+          m_specialUseTrashDiscovered = true;
+        }
         if (adoptedBoxSpec->mBoxFlags & (kImapTrash | kImapXListTrash)) {
           m_hostSessionList->SetOnlineTrashFolderExistsForHost(
               GetImapServerKey(), true);
@@ -5635,34 +5857,29 @@ nsresult nsImapProtocol::BeginCompressing() {
 }
 
 void nsImapProtocol::Language() {
-  // only issue the language request if we haven't done so already...
-  if (!TestFlag(IMAP_ISSUED_LANGUAGE_REQUEST)) {
-    SetFlag(IMAP_ISSUED_LANGUAGE_REQUEST);
-    ProgressEventFunctionUsingName("imapStatusCheckCompat");
-    IncrementCommandTagNumber();
-    nsCString command(GetServerCommandTag());
+  // Only issue the language request once per connection.
+  if (TestFlag(IMAP_ISSUED_LANGUAGE_REQUEST)) {
+    return;
+  }
+  SetFlag(IMAP_ISSUED_LANGUAGE_REQUEST);
 
-    // extract the desired language attribute from prefs
-    nsresult rv = NS_OK;
+  if (mAcceptLanguages.IsEmpty()) {
+    return;
+  }
 
-    // we need to parse out the first language out of this comma separated
-    // list.... i.e if we have en,ja we only want to send en to the server.
-    if (mAcceptLanguages.get()) {
-      int32_t pos = mAcceptLanguages.FindChar(',');
-      if (pos > 0)  // we have a comma separated list of languages...
-        mAcceptLanguages.SetLength(pos);  // truncate everything after the
-                                          // first comma (including the comma)
+  ProgressEventFunctionUsingName("imapStatusCheckCompat");
+  IncrementCommandTagNumber();
 
-      if (mAcceptLanguages.IsEmpty()) return;
+  nsCString command(GetServerCommandTag());
+  command.AppendLiteral(" LANGUAGE ");
+  command.Append(mAcceptLanguages);
+  command.Append(CRLF);
 
-      command.AppendLiteral(" LANGUAGE ");
-      command.Append(mAcceptLanguages);
-      command.Append(CRLF);
-
-      rv = SendData(command.get());
-      if (NS_SUCCEEDED(rv))
-        ParseIMAPandCheckForNewMail(nullptr, true /* ignore bad or no result from the server for this command */);
-    }
+  nsresult rv = SendData(command.get());
+  if (NS_SUCCEEDED(rv)) {
+    ParseIMAPandCheckForNewMail(
+        nullptr,
+        true /* ignore bad or no result from the server for this command */);
   }
 }
 
@@ -7007,10 +7224,16 @@ bool nsImapProtocol::RenameHierarchyByHand(const char* oldParentMailboxName,
       m_hostSessionList->GetDefaultNamespaceOfTypeForHost(
           GetImapServerKey(), kPersonalNamespace, ns);
   }
-  if (ns) {
-    nsCString pattern(oldParentMailboxName);
-    pattern += ns->GetDelimiter();
-    pattern += "*";
+  nsAutoCString childPrefix;
+  bool listingSucceeded = true;
+  char delimiter = ns ? ns->GetDelimiter() : '\0';
+  if (delimiter && delimiter != kOnlineHierarchySeparatorNil &&
+      delimiter != kOnlineHierarchySeparatorUnknown) {
+    onlineDirSeparator = delimiter;
+    childPrefix.Assign(oldParentMailboxName);
+    childPrefix.Append(delimiter);
+    nsAutoCString pattern(childPrefix);
+    pattern.Append('*');
     bool isUsingSubscription = false;
     m_hostSessionList->GetHostIsUsingSubscription(GetImapServerKey(),
                                                   isUsingSubscription);
@@ -7019,10 +7242,11 @@ bool nsImapProtocol::RenameHierarchyByHand(const char* oldParentMailboxName,
       Lsub(pattern.get(), false);
     else
       List(pattern.get(), false);
+    listingSucceeded = GetServerStateParser().LastCommandSuccessful();
   }
   m_hierarchyNameState = kNoOperationInProgress;
 
-  if (GetServerStateParser().LastCommandSuccessful())
+  if (listingSucceeded)
     renameSucceeded =  // rename this, and move subscriptions
         RenameMailboxRespectingSubscriptions(oldParentMailboxName,
                                              newParentMailboxName, true);
@@ -7038,15 +7262,19 @@ bool nsImapProtocol::RenameHierarchyByHand(const char* oldParentMailboxName,
       renameSucceeded = false;
       break;
     }
-    nsCString currentName = serverName;
+    // Ignore anything the server listed that isn't a child of the old parent.
+    if (childPrefix.IsEmpty() || !StringBeginsWith(serverName, childPrefix) ||
+        serverName.Length() == childPrefix.Length()) {
+      continue;
+    }
 
     // calculate the new name and do the rename
-    nsCString newChildName(newParentMailboxName);
-    newChildName += (currentName.get() + PL_strlen(oldParentMailboxName));
+    nsAutoCString newChildName(newParentMailboxName);
+    newChildName.Append(Substring(serverName, PL_strlen(oldParentMailboxName)));
     // Pass in 'nonHierarchicalRename' to determine if we should really
     // rename, or just move subscriptions.
     renameSucceeded = RenameMailboxRespectingSubscriptions(
-        currentName.get(), newChildName.get(), nonHierarchicalRename);
+        serverName.get(), newChildName.get(), nonHierarchicalRename);
   }
 
   delete m_deletableChildren;
@@ -7445,6 +7673,8 @@ void nsImapProtocol::DiscoverMailboxList() {
   // need to.
   m_hostSessionList->SetOnlineTrashFolderExistsForHost(GetImapServerKey(),
                                                        false);
+  m_specialUseTrashPath.Truncate();
+  m_specialUseTrashDiscovered = false;
 
   // should we check a pref here, to be able to turn off XList?
   bool hasXLIST =
@@ -7629,6 +7859,23 @@ void nsImapProtocol::MailboxDiscoveryFinished() {
                                                          trashFolderExists);
     m_hostSessionList->GetHostIsUsingSubscription(GetImapServerKey(),
                                                   usingSubscription);
+    // The folder the server reports as \Trash special-use is the trash folder,
+    // whatever it is named, unless the user picked a trash folder themselves.
+    // LIST that folder if it hasn't been discovered, e.g. because it isn't
+    // subscribed, or because another folder matching the default trash folder
+    // name was found instead.
+    if (!m_specialUseTrashPath.IsEmpty() && !m_specialUseTrashDiscovered &&
+        !m_trashFolderPicked && GetDeleteIsMoveToTrash() && personalDir) {
+      nsCString onlineTrashName;
+      m_runningUrl->AllocateServerPath(m_specialUseTrashPath,
+                                       ns->GetDelimiter(), onlineTrashName);
+      m_hierarchyNameState = kDiscoverTrashFolderInProgress;
+      List(onlineTrashName.get(), false);
+      m_hierarchyNameState = kNoOperationInProgress;
+      m_hostSessionList->GetOnlineTrashFolderExistsForHost(GetImapServerKey(),
+                                                           trashFolderExists);
+    }
+
     if (!trashFolderExists && GetDeleteIsMoveToTrash() && usingSubscription) {
       // maybe we're not subscribed to the Trash folder
       if (personalDir) {
@@ -7967,6 +8214,7 @@ void nsImapProtocol::Search(const char* searchCriteria, bool useUID,
   // the search criteria can contain string literals, which means we
   // need to break up the protocol string by CRLF's, and after sending CRLF,
   // wait for the server to respond OK before sending more data
+  const nsCString command(protocolString);
   nsresult rv;
   int32_t crlfIndex;
   while ((crlfIndex = protocolString.Find(CRLF)) != kNotFound &&
@@ -7975,13 +8223,19 @@ void nsImapProtocol::Search(const char* searchCriteria, bool useUID,
     tempProtocolString = StringHead(protocolString, crlfIndex + 2);
     rv = SendData(tempProtocolString.get());
     if (NS_FAILED(rv)) return;
-    ParseIMAPandCheckForNewMail();
+    ParseIMAPandCheckForNewMail(command.get());
+    // Unless the server asked for the literal, the rest would be taken as a
+    // new command.
+    if (!GetServerStateParser().WaitingForMoreClientInput() ||
+        !GetServerStateParser().LastCommandSuccessful()) {
+      return;
+    }
     protocolString.Cut(0, crlfIndex + 2);
   }
   protocolString.Append(CRLF);
 
   rv = SendData(protocolString.get());
-  if (NS_SUCCEEDED(rv)) ParseIMAPandCheckForNewMail();
+  if (NS_SUCCEEDED(rv)) ParseIMAPandCheckForNewMail(command.get());
 }
 
 void nsImapProtocol::Copy(const char* messageList,

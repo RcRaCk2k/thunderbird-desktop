@@ -282,7 +282,7 @@ add_task(async function test_storeUpdatesBeforeConnection() {
     "The idle replacement should allow native dismissal."
   );
   Assert.equal(
-    replacement.draft.title,
+    selectEventState(replacement, "selectCurrentDraft").title,
     "Before connection",
     "The replacement should load the stored event instead of the discarded edit."
   );
@@ -328,8 +328,16 @@ add_task(async function test_closeButtonDiscardsEditedDraft() {
     await closed;
 
     Assert.ok(!dialog.open, "Close should dismiss the edited dialog.");
-    Assert.equal(dialog.draft, null, "Close should discard the draft.");
-    Assert.equal(dialog.mode, null, "Close should clear the edit session.");
+    Assert.equal(
+      selectEventState(dialog, "selectCurrentDraft"),
+      null,
+      "Close should discard the draft."
+    );
+    Assert.equal(
+      selectEventState(dialog, "selectDialogMode"),
+      null,
+      "Close should clear the edit session."
+    );
     Assert.equal(
       (await calendar.getItem(original.id)).title,
       "Before Close",
@@ -371,7 +379,7 @@ add_task(async function test_onlySaveButtonInvokesSave() {
 
   Assert.ok(dialog.open, "Unrelated clicks should leave the dialog open.");
   Assert.equal(
-    dialog.draft.title,
+    selectEventState(dialog, "selectCurrentDraft").title,
     "After Save",
     "Clicks should retain the draft."
   );
@@ -425,7 +433,10 @@ add_task(async function test_invalidActiveFieldsBlockSave() {
     }
   );
 
-  Assert.ok(!dialog.canSave, "An invalid title should block Save.");
+  Assert.ok(
+    !selectEventState(dialog, "selectCanSave"),
+    "An invalid title should block Save."
+  );
   Assert.ok(
     button.disabled,
     "An invalid title should disable the Save button."
@@ -442,7 +453,7 @@ add_task(async function test_invalidActiveFieldsBlockSave() {
   Assert.equal(transactions, 0, "Invalid Save should not start a transaction.");
   Assert.ok(dialog.open, "Rejected Save should leave the dialog open.");
   Assert.equal(
-    dialog.draft.title,
+    selectEventState(dialog, "selectCurrentDraft").title,
     "Retained title",
     "Rejected Save should retain the edited title."
   );
@@ -462,7 +473,10 @@ add_task(async function test_invalidActiveFieldsBlockSave() {
     }
   );
 
-  Assert.ok(dialog.canSave, "A valid title should permit Save.");
+  Assert.ok(
+    selectEventState(dialog, "selectCanSave"),
+    "A valid title should permit Save."
+  );
   Assert.ok(!button.disabled, "A valid title should enable the Save button.");
 
   await redux.dispatchAction(
@@ -489,7 +503,7 @@ add_task(async function test_invalidActiveFieldsBlockSave() {
     });
 
     Assert.equal(
-      dialog.canSave,
+      selectEventState(dialog, "selectCanSave"),
       !enabled,
       "An invalid row should permit Save only while disabled."
     );
@@ -514,7 +528,7 @@ add_task(async function test_invalidActiveFieldsBlockSave() {
     "Rejected row edits should not start transactions."
   );
   Assert.equal(
-    dialog.draft.location,
+    selectEventState(dialog, "selectCurrentDraft").location,
     "Retained room",
     "Row changes should retain the draft value."
   );
@@ -555,7 +569,7 @@ add_task(async function test_keyboardSaveClearsStateAndUpdatesCalendar() {
   await edit(original);
 
   Assert.equal(
-    dialog.draft.title,
+    selectEventState(dialog, "selectCurrentDraft").title,
     "Before Save",
     "The draft should contain the stored title."
   );
@@ -575,10 +589,15 @@ add_task(async function test_keyboardSaveClearsStateAndUpdatesCalendar() {
   );
   const closeButton = dialog.querySelector(".close-button");
   const titleInput = dialog.querySelector(".event-title-input");
+  const locationRow = dialog.querySelector(
+    "calendar-event-create-edit-location-row"
+  );
   const videoRow = dialog.querySelector("calendar-event-video-row");
-  const guestsRow = dialog.querySelector("#guestsNavigationRow");
+  const attendeesRow = dialog.querySelector("#attendeesNavigationRow");
   const descriptionRow = dialog.querySelector("#descriptionNavigationRow");
+  const attachmentsRow = dialog.querySelector("calendar-event-attachments-row");
   const availability = dialog.querySelector(".availability-selector");
+  const privacySelect = dialog.querySelector("#privacySelect");
   const categoryRow = dialog.querySelector(".calendar-event-category-row");
 
   Assert.ok(categoryRow, "The fixture should contain the category row.");
@@ -589,7 +608,7 @@ add_task(async function test_keyboardSaveClearsStateAndUpdatesCalendar() {
 
   Assert.ok(titleInput, "The dialog should have a title input.");
   Assert.ok(availability, "The footer should contain Availability.");
-  Assert.ok(guestsRow, "The dialog should have a Guests row.");
+  Assert.ok(attendeesRow, "The dialog should have a Attendees row.");
   Assert.ok(descriptionRow, "The dialog should have a Description row.");
   Assert.ok(
     descriptionRow.shadowRoot,
@@ -614,12 +633,16 @@ add_task(async function test_keyboardSaveClearsStateAndUpdatesCalendar() {
     [{}, moreButton, "Tab should reach More."],
     [{}, closeButton, "Tab should reach Close."],
     [{}, titleInput, "Tab should reach the title."],
+    [{}, locationRow, "Tab should reach Location."],
     [{}, videoRow, "Tab should reach Video."],
-    [{}, guestsRow, "Tab should reach Guests."],
+    [{}, attendeesRow, "Tab should reach Attendees."],
     [{}, descriptionRow, "Tab should reach Description."],
+    [{}, attachmentsRow, "Tab should reach Attachments."],
     [{}, addCategory, "Tab should reach Add category."],
     [{}, availability, "Tab should reach Availability."],
+    [{}, privacySelect, "Tab should reach Privacy."],
     [{}, button, "Tab should reach Save."],
+    [{ shiftKey: true }, privacySelect, "Shift+Tab should return to Privacy."],
     [
       { shiftKey: true },
       availability,
@@ -632,11 +655,17 @@ add_task(async function test_keyboardSaveClearsStateAndUpdatesCalendar() {
     ],
     [
       { shiftKey: true },
+      attachmentsRow,
+      "Shift+Tab should return to Attachments.",
+    ],
+    [
+      { shiftKey: true },
       descriptionRow,
       "Shift+Tab should return to Description.",
     ],
-    [{ shiftKey: true }, guestsRow, "Shift+Tab should return to Guests."],
+    [{ shiftKey: true }, attendeesRow, "Shift+Tab should return to Attendees."],
     [{ shiftKey: true }, videoRow, "Shift+Tab should return to Video."],
+    [{ shiftKey: true }, locationRow, "Shift+Tab should return to Location."],
     [{ shiftKey: true }, titleInput, "Shift+Tab should return to the title."],
     [{ shiftKey: true }, closeButton, "Shift+Tab should return to Close."],
     [{ shiftKey: true }, moreButton, "Shift+Tab should return to More."],
@@ -648,11 +677,14 @@ add_task(async function test_keyboardSaveClearsStateAndUpdatesCalendar() {
     [{}, moreButton, "Tab should reach More again."],
     [{}, closeButton, "Tab should reach Close again."],
     [{}, titleInput, "Tab should reach the title again."],
+    [{}, locationRow, "Tab should reach Location again."],
     [{}, videoRow, "Tab should reach Video again."],
-    [{}, guestsRow, "Tab should reach Guests again."],
+    [{}, attendeesRow, "Tab should reach Attendees again."],
     [{}, descriptionRow, "Tab should reach Description again."],
+    [{}, attachmentsRow, "Tab should reach Attachments again."],
     [{}, addCategory, "Tab should reach Add category again."],
     [{}, availability, "Tab should reach Availability again."],
+    [{}, privacySelect, "Tab should reach Privacy again."],
     [{}, button, "Tab should reach Save again."],
   ];
 
@@ -707,13 +739,21 @@ add_task(async function test_keyboardSaveClearsStateAndUpdatesCalendar() {
     "After Save",
     "Enter on Save should store the edited title."
   );
-  Assert.equal(dialog.draft, null, "Save should clear the draft.");
+  Assert.equal(
+    selectEventState(dialog, "selectCurrentDraft"),
+    null,
+    "Save should clear the draft."
+  );
   Assert.equal(
     doc.activeElement,
     opener,
     "Closing should restore focus to the opener."
   );
-  Assert.equal(dialog.mode, null, "Save should clear the edit session.");
+  Assert.equal(
+    selectEventState(dialog, "selectDialogMode"),
+    null,
+    "Save should clear the edit session."
+  );
   Assert.ok(
     !dialog.hasAttribute("event-id"),
     "Save should clear the event ID."
@@ -772,6 +812,16 @@ add_task(
     await started.promise;
 
     Assert.ok(button.disabled, "Save should be disabled while pending.");
+    Assert.equal(
+      selectEventState(dialog, "selectEventToDelete"),
+      null,
+      "Delete should be unavailable while Save is pending."
+    );
+    Assert.ok(
+      dialog.querySelector("#calendarEventCreateEditDialogDeleteEvent")
+        .disabled,
+      "The Delete menu item should be disabled while Save is pending."
+    );
 
     const service = Cc["@mozilla.org/accessibilityService;1"].getService(
       Ci.nsIAccessibilityService
@@ -839,7 +889,7 @@ add_task(
     );
     Assert.ok(dialog.open, "The dialog should remain open after Save fails.");
     Assert.equal(
-      dialog.draft.title,
+      selectEventState(dialog, "selectCurrentDraft").title,
       "A edited",
       "The failed Save should retain the edited draft title."
     );
@@ -913,6 +963,57 @@ add_task(
     );
   }
 );
+
+add_task(async function test_saveFailureShowsStatusInSubview() {
+  // The user opens the Description subview while Save is pending. Save fails.
+  const event = await createEvent({ calendar, name: "A" });
+  await edit(event);
+  dialog.updateDraftSection("title", { title: "A edited" });
+  const started = Promise.withResolvers();
+  const finish = Promise.withResolvers();
+  const realTransaction = transaction;
+  transaction = async () => {
+    started.resolve();
+    await finish.promise;
+    throw new Error("Save failed");
+  };
+  registerCleanupFunction(() => {
+    transaction = realTransaction;
+    finish.resolve();
+  });
+  const status = dialog.querySelector(".calendar-event-save-status-text");
+  const subviewManager = dialog.querySelector(
+    "calendar-dialog-subview-manager"
+  );
+  const descriptionSubview = dialog.querySelector(
+    "#calendarEventCreateEditDescriptionSubview"
+  );
+
+  const pending = dialog.save();
+  await started.promise;
+  subviewManager.showSubview("calendarEventCreateEditDescriptionSubview");
+  finish.resolve();
+  await pending;
+  transaction = realTransaction;
+
+  Assert.equal(
+    doc.l10n.getAttributes(status).id,
+    "calendar-event-save-failed",
+    "The status should show the Save failure."
+  );
+  Assert.ok(
+    !subviewManager.isDefaultSubviewVisible(),
+    "The dialog should stay in the Description subview."
+  );
+  Assert.ok(
+    BrowserTestUtils.isVisible(descriptionSubview),
+    "The Description subview should stay visible."
+  );
+  Assert.ok(
+    BrowserTestUtils.isVisible(status),
+    "The Save error should be visible in the Description subview."
+  );
+});
 
 add_task(async function test_cancelAndMoveNotifications() {
   const original = await createEvent({ calendar, name: "Unchanged" });
@@ -1005,7 +1106,7 @@ add_task(async function test_occurrenceRouteLoadsBeforeSave() {
     "The requested occurrence should open in the dialog."
   );
   Assert.equal(
-    dialog.draft.start.nativeTime,
+    selectEventState(dialog, "selectCurrentDraft").start.nativeTime,
     String(recurrenceId.nativeTime),
     "The draft should contain the requested occurrence date."
   );
@@ -1091,7 +1192,7 @@ add_task(async function test_saveUpdatesRenderedCalendarView() {
     "The dialog should close after Save succeeds."
   );
   Assert.equal(
-    productDialog.draft,
+    selectEventState(productDialog, "selectCurrentDraft"),
     null,
     "The dialog should clear its saved draft."
   );
@@ -1263,7 +1364,7 @@ add_task(async function test_separateDocumentsSaveAfterCalendarMove() {
     "The second document's dialog should close after Save succeeds."
   );
   Assert.equal(
-    second.draft,
+    selectEventState(second, "selectCurrentDraft"),
     null,
     "The second document should clear its saved draft."
   );
@@ -1272,7 +1373,7 @@ add_task(async function test_separateDocumentsSaveAfterCalendarMove() {
     "The first document's dialog should close after its newest Save."
   );
   Assert.equal(
-    dialog.draft,
+    selectEventState(dialog, "selectCurrentDraft"),
     null,
     "The first document should clear its saved draft."
   );
@@ -1424,7 +1525,11 @@ add_task(async function test_escapeDismissesReadyAndFailedButNotPending() {
         opener,
         "Escape should return focus to the opener."
       );
-      Assert.equal(dialog.draft, null, "Escape should discard the draft.");
+      Assert.equal(
+        selectEventState(dialog, "selectCurrentDraft"),
+        null,
+        "Escape should discard the draft."
+      );
       Assert.equal(
         (await calendar.getItem(original.id)).title,
         "Escape",
@@ -1450,7 +1555,7 @@ add_task(async function test_nativeCloseRequestsKeepReturnValues() {
     "Native close requests should keep the caller's return value."
   );
   Assert.equal(
-    dialog.draft,
+    selectEventState(dialog, "selectCurrentDraft"),
     null,
     "Native close requests should clear the draft."
   );
@@ -1482,12 +1587,12 @@ add_task(async function test_loadFormattedDescriptionBeforeShow() {
 
   Assert.ok(shown, "The stored event should open in edit mode.");
   Assert.equal(
-    dialog.draft.description,
+    selectEventState(dialog, "selectCurrentDraft").description,
     '<h2>Agenda</h2><p><em>First</em><span style="font-weight: bold">Bold</span><a>unsafe</a><a href="tel:+15551234">Call</a></p>',
     "The ready draft should preserve inline formatting and safe links."
   );
   Assert.ok(
-    !dialog.isDirty,
+    !selectEventState(dialog, "selectIsDirty"),
     "Loading the description should leave the draft clean."
   );
 
@@ -1499,7 +1604,7 @@ add_task(async function test_loadFormattedDescriptionBeforeShow() {
   const replaced = await dialog.show();
   Assert.ok(replaced, "The plain event should open.");
   Assert.equal(
-    dialog.draft.description,
+    selectEventState(dialog, "selectCurrentDraft").description,
     "&lt;b&gt;literal&lt;/b&gt;<br>second line",
     "A plain description should retain literal markup and line breaks."
   );

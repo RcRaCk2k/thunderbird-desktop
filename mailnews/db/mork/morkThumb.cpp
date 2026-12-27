@@ -69,7 +69,7 @@ morkThumb::~morkThumb()  // assert CloseThumb() executed earlier
 /*public non-poly*/
 morkThumb::morkThumb(morkEnv* ev, const morkUsage& inUsage, nsIMdbHeap* ioHeap,
                      nsIMdbHeap* ioSlotHeap, mork_magic inMagic)
-    : morkObject(ev, inUsage, ioHeap, morkColor_kNone, (morkHandle*)0),
+    : morkObject(ev, inUsage, ioHeap, morkColor_kNone),
       mThumb_Magic(0),
       mThumb_Total(0),
       mThumb_Current(0)
@@ -77,17 +77,10 @@ morkThumb::morkThumb(morkEnv* ev, const morkUsage& inUsage, nsIMdbHeap* ioHeap,
       ,
       mThumb_Done(morkBool_kFalse),
       mThumb_Broken(morkBool_kFalse),
-      mThumb_Seed(0)
-
-      ,
       mThumb_Store(0),
       mThumb_File(0),
       mThumb_Writer(0),
-      mThumb_Builder(0),
-      mThumb_SourcePort(0)
-
-      ,
-      mThumb_DoCollect(morkBool_kFalse) {
+      mThumb_Builder(0) {
   if (ev->Good()) {
     if (ioSlotHeap) {
       mThumb_Magic = inMagic;
@@ -110,7 +103,6 @@ NS_IMPL_ISUPPORTS_INHERITED(morkThumb, morkObject, nsIMdbThumb)
     morkWriter::SlotStrongWriter((morkWriter*)0, ev, &mThumb_Writer);
     nsIMdbFile_SlotStrongFile((nsIMdbFile*)0, ev, &mThumb_File);
     morkStore::SlotStrongStore((morkStore*)0, ev, &mThumb_Store);
-    morkStore::SlotStrongPort((morkPort*)0, ev, &mThumb_SourcePort);
     this->MarkShut();
   } else
     this->NonNodeError(ev);
@@ -120,19 +112,6 @@ NS_IMPL_ISUPPORTS_INHERITED(morkThumb, morkObject, nsIMdbThumb)
 // ````` ````` ````` ````` `````
 
 // { ===== begin nsIMdbThumb methods =====
-NS_IMETHODIMP
-morkThumb::GetProgress(nsIMdbEnv* mev, mdb_count* outTotal,
-                       mdb_count* outCurrent, mdb_bool* outDone,
-                       mdb_bool* outBroken) {
-  nsresult outErr = NS_OK;
-  morkEnv* ev = morkEnv::FromMdbEnv(mev);
-  if (ev) {
-    GetProgress(ev, outTotal, outCurrent, outDone, outBroken);
-    outErr = ev->AsErr();
-  }
-  return outErr;
-}
-
 NS_IMETHODIMP
 morkThumb::DoMore(nsIMdbEnv* mev, mdb_count* outTotal, mdb_count* outCurrent,
                   mdb_bool* outDone, mdb_bool* outBroken) {
@@ -144,35 +123,10 @@ morkThumb::DoMore(nsIMdbEnv* mev, mdb_count* outTotal, mdb_count* outCurrent,
   }
   return outErr;
 }
-
-NS_IMETHODIMP
-morkThumb::CancelAndBreakThumb(nsIMdbEnv* mev) {
-  nsresult outErr = NS_OK;
-  morkEnv* ev = morkEnv::FromMdbEnv(mev);
-  if (ev) {
-    mThumb_Done = morkBool_kTrue;
-    mThumb_Broken = morkBool_kTrue;
-    CloseMorkNode(ev);  // should I close this here?
-    outErr = ev->AsErr();
-  }
-  return outErr;
-}
 // } ===== end nsIMdbThumb methods =====
-
-/*static*/ void morkThumb::NonThumbTypeError(morkEnv* ev) {
-  ev->NewError("non morkThumb");
-}
 
 /*static*/ void morkThumb::UnsupportedThumbMagicError(morkEnv* ev) {
   ev->NewError("unsupported mThumb_Magic");
-}
-
-/*static*/ void morkThumb::NilThumbStoreError(morkEnv* ev) {
-  ev->NewError("nil mThumb_Store");
-}
-
-/*static*/ void morkThumb::NilThumbFileError(morkEnv* ev) {
-  ev->NewError("nil mThumb_File");
 }
 
 /*static*/ void morkThumb::NilThumbWriterError(morkEnv* ev) {
@@ -181,10 +135,6 @@ morkThumb::CancelAndBreakThumb(nsIMdbEnv* mev) {
 
 /*static*/ void morkThumb::NilThumbBuilderError(morkEnv* ev) {
   ev->NewError("nil mThumb_Builder");
-}
-
-/*static*/ void morkThumb::NilThumbSourcePortError(morkEnv* ev) {
-  ev->NewError("nil mThumb_SourcePort");
 }
 
 /*static*/ morkThumb* morkThumb::Make_OpenFileStore(morkEnv* ev,
@@ -236,7 +186,6 @@ morkThumb::CancelAndBreakThumb(nsIMdbEnv* mev) {
           writer->mWriter_CommitGroupIdentity =
               ++ioStore->mStore_CommitGroupIdentity;
           writer->mWriter_NeedDirtyAll = morkBool_kFalse;
-          outThumb->mThumb_DoCollect = morkBool_kFalse;
           morkStore::SlotStrongStore(ioStore, ev, &outThumb->mThumb_Store);
 
           nsIMdbFile_SlotStrongFile(file, ev, &outThumb->mThumb_File);
@@ -256,6 +205,7 @@ morkThumb::CancelAndBreakThumb(nsIMdbEnv* mev) {
                                                      nsIMdbHeap* ioHeap,
                                                      morkStore* ioStore,
                                                      mork_bool inDoCollect) {
+  MORK_USED_1(inDoCollect);
   morkThumb* outThumb = 0;
   if (ioHeap && ioStore) {
     nsIMdbFile* file = ioStore->mStore_File;
@@ -269,7 +219,6 @@ morkThumb::CancelAndBreakThumb(nsIMdbEnv* mev) {
             morkWriter(ev, morkUsage::kHeap, ioHeap, ioStore, file, ioHeap);
         if (writer) {
           writer->mWriter_NeedDirtyAll = morkBool_kTrue;
-          outThumb->mThumb_DoCollect = inDoCollect;
           morkStore::SlotStrongStore(ioStore, ev, &outThumb->mThumb_Store);
           nsIMdbFile_SlotStrongFile(file, ev, &outThumb->mThumb_File);
           outThumb->mThumb_Writer = writer;  // pass writer ownership to thumb
@@ -288,70 +237,20 @@ morkThumb::CancelAndBreakThumb(nsIMdbEnv* mev) {
 }
 
 // { ===== begin non-poly methods imitating nsIMdbThumb =====
-void morkThumb::GetProgress(morkEnv* ev, mdb_count* outTotal,
-                            mdb_count* outCurrent, mdb_bool* outDone,
-                            mdb_bool* outBroken) {
-  MORK_USED_1(ev);
-  if (outTotal) *outTotal = mThumb_Total;
-  if (outCurrent) *outCurrent = mThumb_Current;
-  if (outDone) *outDone = mThumb_Done;
-  if (outBroken) *outBroken = mThumb_Broken;
-}
-
 void morkThumb::DoMore(morkEnv* ev, mdb_count* outTotal, mdb_count* outCurrent,
                        mdb_bool* outDone, mdb_bool* outBroken) {
   if (!mThumb_Done && !mThumb_Broken) {
     switch (mThumb_Magic) {
-      case morkThumb_kMagic_OpenFilePort:  // 1 /* factory method */
-        this->DoMore_OpenFilePort(ev);
-        break;
-
       case morkThumb_kMagic_OpenFileStore:  // 2 /* factory method */
         this->DoMore_OpenFileStore(ev);
-        break;
-
-      case morkThumb_kMagic_ExportToFormat:  // 3 /* port method */
-        this->DoMore_ExportToFormat(ev);
-        break;
-
-      case morkThumb_kMagic_ImportContent:  // 4 /* store method */
-        this->DoMore_ImportContent(ev);
         break;
 
       case morkThumb_kMagic_LargeCommit:  // 5 /* store method */
         this->DoMore_LargeCommit(ev);
         break;
 
-      case morkThumb_kMagic_SessionCommit:  // 6 /* store method */
-        this->DoMore_SessionCommit(ev);
-        break;
-
       case morkThumb_kMagic_CompressCommit:  // 7 /* store method */
         this->DoMore_CompressCommit(ev);
-        break;
-
-      case morkThumb_kMagic_SearchManyColumns:  // 8 /* table method */
-        this->DoMore_SearchManyColumns(ev);
-        break;
-
-      case morkThumb_kMagic_NewSortColumn:  // 9 /* table metho) */
-        this->DoMore_NewSortColumn(ev);
-        break;
-
-      case morkThumb_kMagic_NewSortColumnWithCompare:  // 10 /* table method */
-        this->DoMore_NewSortColumnWithCompare(ev);
-        break;
-
-      case morkThumb_kMagic_CloneSortColumn:  // 11 /* table method */
-        this->DoMore_CloneSortColumn(ev);
-        break;
-
-      case morkThumb_kMagic_AddIndex:  // 12 /* table method */
-        this->DoMore_AddIndex(ev);
-        break;
-
-      case morkThumb_kMagic_CutIndex:  // 13 /* table method */
-        this->DoMore_CutIndex(ev);
         break;
 
       default:
@@ -365,11 +264,6 @@ void morkThumb::DoMore(morkEnv* ev, mdb_count* outTotal, mdb_count* outCurrent,
   if (outBroken) *outBroken = mThumb_Broken;
 }
 
-void morkThumb::CancelAndBreakThumb(morkEnv* ev) {
-  MORK_USED_1(ev);
-  mThumb_Broken = morkBool_kTrue;
-}
-
 // } ===== end non-poly methods imitating nsIMdbThumb =====
 
 morkStore* morkThumb::ThumbToOpenStore(morkEnv* ev)
@@ -377,10 +271,6 @@ morkStore* morkThumb::ThumbToOpenStore(morkEnv* ev)
 {
   MORK_USED_1(ev);
   return mThumb_Store;
-}
-
-void morkThumb::DoMore_OpenFilePort(morkEnv* ev) {
-  this->UnsupportedThumbMagicError(ev);
 }
 
 void morkThumb::DoMore_OpenFileStore(morkEnv* ev) {
@@ -398,17 +288,7 @@ void morkThumb::DoMore_OpenFileStore(morkEnv* ev) {
   }
 }
 
-void morkThumb::DoMore_ExportToFormat(morkEnv* ev) {
-  this->UnsupportedThumbMagicError(ev);
-}
-
-void morkThumb::DoMore_ImportContent(morkEnv* ev) {
-  this->UnsupportedThumbMagicError(ev);
-}
-
 void morkThumb::DoMore_LargeCommit(morkEnv* ev) { this->DoMore_Commit(ev); }
-
-void morkThumb::DoMore_SessionCommit(morkEnv* ev) { this->DoMore_Commit(ev); }
 
 void morkThumb::DoMore_Commit(morkEnv* ev) {
   morkWriter* writer = mThumb_Writer;
@@ -426,29 +306,5 @@ void morkThumb::DoMore_Commit(morkEnv* ev) {
 }
 
 void morkThumb::DoMore_CompressCommit(morkEnv* ev) { this->DoMore_Commit(ev); }
-
-void morkThumb::DoMore_SearchManyColumns(morkEnv* ev) {
-  this->UnsupportedThumbMagicError(ev);
-}
-
-void morkThumb::DoMore_NewSortColumn(morkEnv* ev) {
-  this->UnsupportedThumbMagicError(ev);
-}
-
-void morkThumb::DoMore_NewSortColumnWithCompare(morkEnv* ev) {
-  this->UnsupportedThumbMagicError(ev);
-}
-
-void morkThumb::DoMore_CloneSortColumn(morkEnv* ev) {
-  this->UnsupportedThumbMagicError(ev);
-}
-
-void morkThumb::DoMore_AddIndex(morkEnv* ev) {
-  this->UnsupportedThumbMagicError(ev);
-}
-
-void morkThumb::DoMore_CutIndex(morkEnv* ev) {
-  this->UnsupportedThumbMagicError(ev);
-}
 
 // 456789_123456789_123456789_123456789_123456789_123456789_123456789_123456789
