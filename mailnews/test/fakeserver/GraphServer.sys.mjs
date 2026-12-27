@@ -52,6 +52,7 @@ export class GraphServer extends MockServer {
    */
   lastAuthorizationValue = null;
 
+  /**
    * Number of upcoming requests to reject with 429 Too Many Requests.
    *
    * @type {number}
